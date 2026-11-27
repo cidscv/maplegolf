@@ -86,6 +86,7 @@ Recorded in `22-baseline.txt`.
 | ID   | Note                                                                       | Status |
 |------|----------------------------------------------------------------------------|--------|
 | 22-1 | On course select, the course island is invisible: only the water and the UI show | fixed; the game draws the icons at the primitive's depth 0x7FFF, past G_MAXZ * 32, which the port put just past the GPU's far plane, so the GPU clipped them |
+| 22-2 | Upscaled, a faint line crosses the course select's island where its two texture strips meet | open; at 6x (1440p), both before and after the change to any height; each strip's filtering stops at its own edge |
 
 ## Found by replays and comparisons
 

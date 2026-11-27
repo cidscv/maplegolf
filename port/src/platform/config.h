@@ -23,6 +23,10 @@
 // Room for the ROM's path and its NUL
 #define CONFIG_PATH_SIZE 4096
 #define CONFIG_SCALE_MAX 8
+// The greatest height to render at, in pixels: 18 times the N64's 240, for
+// 8K displays
+#define CONFIG_RESOLUTION_MIN 240
+#define CONFIG_RESOLUTION_MAX 4320
 #define CONFIG_VOLUME_MAX 100
 // The window's least and greatest width and height, besides 0
 #define CONFIG_WINDOW_SIZE_MIN 160
@@ -55,6 +59,9 @@ typedef enum FitChoice {
 typedef struct Config {
     char romPath[CONFIG_PATH_SIZE]; // Empty to look for the default
     int renderScale; // 0 to fit the display, or 1 to CONFIG_SCALE_MAX
+    // The height to render at in pixels, from CONFIG_RESOLUTION_MIN to
+    // CONFIG_RESOLUTION_MAX, or 0 to take renderScale's
+    int renderHeight;
     bool isFullscreen;
     PresentChoice present;
     AntialiasingChoice antialiasing;

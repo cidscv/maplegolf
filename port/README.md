@@ -123,7 +123,9 @@ Your data folder holds your save and your settings:
 
 The game keeps its settings in `config.ini` in your data folder, and
 writes the file, with a comment on each setting, when there is none. The
-settings include the ROM to play, the scale to draw at, full screen, the present mode
+settings include the ROM to play, the resolution or scale to draw at (by
+default, the display's height, so 1080p, 1440p and 4K displays each draw
+natively), full screen, the present mode
 (`mailbox`, `vsync`, or `immediate`), anti-aliasing (`off`, `2x`, `4x`,
 or `8x` samples a pixel; `4x` by default, and `off` on Android), how the
 screen fits the window (`aspect`, the default, keeps the N64's 4:3 shape;
@@ -142,6 +144,7 @@ Options on the command line take precedence over the file:
 | Option                | Effect                                                                                                 |
 |-----------------------|--------------------------------------------------------------------------------------------------------|
 | `--scale N`           | Draws at N times the N64's 320 by 240 pixels, from 1 to 8.                                             |
+| `--resolution HEIGHT` | Draws HEIGHT pixels high, from 240 to 4320, such as 1080, 1440 or 2160, at the N64's 4:3.              |
 | `--fullscreen`        | Starts in full screen.                                                                                 |
 | `--config PATH`       | Reads and writes the settings in another file.                                                         |
 | `--save PATH`         | Uses another save file.                                                                                |
@@ -151,6 +154,7 @@ Options on the command line take precedence over the file:
 | `--frames N`          | Ends the run after N video retraces.                                                                   |
 | `--game-frames N`     | Ends the run at game frame N.                                                                          |
 | `--screenshot PATH`   | Saves the last frame as a PNG image.                                                                   |
+| `--render-screenshot PATH` | Saves the last frame as a PNG image at the resolution that the renderer drew it.                  |
 | `--gpu-debug`         | Turns on SDL_GPU's debug mode, with the driver's validation.                                           |
 | `--version`           | Prints the version and the git revision that the program was built from, and exits.                    |
 

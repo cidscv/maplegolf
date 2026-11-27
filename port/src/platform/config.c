@@ -135,8 +135,17 @@ static const Setting f_Settings[] = {
         FIELD(renderScale),
         0,
         CONFIG_SCALE_MAX,
-        "How many times the N64's 320x240 to draw at, from 1 to 8, or 0 to cover\n"
-        "the display's height, or with fit = integer, the most that fits it"},
+        "How many times the N64's 320x240 to draw at, from 1 to 8, or 0 to draw\n"
+        "at the display's height, or with fit = integer, the most that fits it.\n"
+        "resolution takes precedence when it isn't 0."},
+    {"video",
+        "resolution",
+        SETTING_INT,
+        FIELD(renderHeight),
+        0,
+        CONFIG_RESOLUTION_MAX,
+        "The height to draw at, in pixels, from 240 to 4320, such as 1080, 1440\n"
+        "or 2160, with the width at the N64's 4:3; or 0 to follow scale"},
     {"video", "fullscreen", SETTING_BOOL, FIELD(isFullscreen), 0, 0, "Whether to start fullscreen"},
     {"video",
         "present",
@@ -254,6 +263,7 @@ void SetDefaultConfig(Config *config) {
     SDL_assert(config != NULL);
     SDL_zerop(config);
     config->renderScale = 0;
+    config->renderHeight = 0;
     config->isFullscreen = false;
     config->present = PRESENT_MAILBOX;
     config->antialiasing = DEFAULT_ANTIALIASING;

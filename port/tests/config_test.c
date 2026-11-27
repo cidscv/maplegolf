@@ -39,6 +39,7 @@ static int ParseOverDefaults(const char *text, Config *config, Problems *problem
 static bool IsSameConfig(const Config *a, const Config *b) {
     return SDL_strcmp(a->romPath, b->romPath) == 0 &&
         a->renderScale == b->renderScale &&
+        a->renderHeight == b->renderHeight &&
         a->isFullscreen == b->isFullscreen &&
         a->present == b->present &&
         a->antialiasing == b->antialiasing &&
@@ -221,6 +222,9 @@ static void TestIntegerLimits(void) {
     EXPECT(AcceptsSetting("video", "scale = 8", &config) && config.renderScale == 8);
     EXPECT(!AcceptsSetting("video", "scale = 9", &config));
     EXPECT(config.renderScale == 0);
+    EXPECT(AcceptsSetting("video", "resolution = 1440", &config) && config.renderHeight == 1440);
+    EXPECT(AcceptsSetting("video", "resolution = 0", &config) && config.renderHeight == 0);
+    EXPECT(!AcceptsSetting("video", "resolution = 4321", &config));
     EXPECT(AcceptsSetting("audio", "volume = 0", &config) && config.volume == 0);
     EXPECT(AcceptsSetting("audio", "volume = 100", &config) && config.volume == 100);
     EXPECT(!AcceptsSetting("audio", "volume = 101", &config));

@@ -273,16 +273,14 @@ static void DrawScreen(
         ClearSwapchain(commands, swapchain);
     }
     else if (shown->target != NULL) {
-        const uint32_t scale = GpuBackendScale();
-
         BlitScreen(
             commands,
             swapchain,
             width,
             height,
             GpuTargetTexture(shown->target),
-            shown->width * scale,
-            shown->height * scale
+            GpuBackendTargetPixels(shown->width),
+            GpuBackendTargetPixels(shown->height)
         );
     }
     else {
@@ -328,6 +326,48 @@ void PresentFramebuffer(const void *framebuffer, const OverlayShape *shapes, int
     if (shown.target != NULL) {
         UnlockShownTarget();
     }
+}
+
+bool SaveRenderedImage(const void *framebuffer, const char *path) {
+    uint16_t width = 0;
+    uint16_t height = 0;
+    GfxTarget *target;
+    SDL_Surface *image;
+    bool isSaved = false;
+
+    SDL_assert(path != NULL);
+    if (framebuffer == NULL) {
+        SDL_Log("No screen to save: the screen is black");
+        return false;
+    }
+
+    target = LockShownTarget(framebuffer, &width, &height);
+    if (target == NULL) {
+        UnlockShownTarget();
+        return SaveScreenImage(framebuffer, path);
+    }
+
+    image = SDL_CreateSurface(
+        (int)GpuBackendTargetPixels(width),
+        (int)GpuBackendTargetPixels(height),
+        SDL_PIXELFORMAT_RGBA32
+    );
+    if (image == NULL) {
+        SDL_Log("Can't save the screen: %s", SDL_GetError());
+    }
+    else {
+        SDL_assert(image->pitch == image->w * BYTES_PER_TEXEL);
+        GpuReadRenderedTarget(target, width, height, image->pixels);
+        isSaved = SDL_SavePNG(image, path);
+        if (!isSaved) {
+            SDL_Log("Can't save the screen to %s: %s", path, SDL_GetError());
+        }
+
+        SDL_DestroySurface(image);
+    }
+
+    UnlockShownTarget();
+    return isSaved;
 }
 
 bool SaveScreenImage(const void *framebuffer, const char *path) {

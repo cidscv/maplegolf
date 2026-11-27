@@ -23,6 +23,8 @@
 #define CHANNEL_TOLERANCE 1
 // The largest scale that tests read a target at in full
 #define SCALE_MAX 6
+// The N64's lines, which the backend draws in the render height's pixels
+#define N64_LINES 240
 // Long enough for a second thread, were it free to, to start recording
 #define RECORDING_WAIT_MS 5
 #define RECORDING_ROUNDS 20
@@ -136,6 +138,13 @@ static void ExpectPixel(int line, int x, int y, int red, int green, int blue) {
         );
         g_TestFailureCount++;
     }
+}
+
+// The whole multiple of the N64's pixels that the backend draws at, for
+// the tests that run only at whole multiples
+static uint32_t GpuBackendScale(void) {
+    SDL_assert(GpuBackendRenderHeight() % N64_LINES == 0);
+    return GpuBackendRenderHeight() / N64_LINES;
 }
 
 #define EXPECT_PIXEL(x, y, red, green, blue) ExpectPixel(__LINE__, x, y, red, green, blue)
@@ -1341,7 +1350,7 @@ static void TestMultisampled(SDL_GPUDevice *device) {
         return;
     }
 
-    InitGpuBackend(device, 1, SDL_GPU_SAMPLECOUNT_4);
+    InitGpuBackend(device, 1 * N64_LINES, SDL_GPU_SAMPLECOUNT_4);
     InitRdp();
     InitRsp();
     EXPECT(GpuBackendSampleCount() == SDL_GPU_SAMPLECOUNT_4);
@@ -1360,7 +1369,7 @@ static void TestMultisampled(SDL_GPUDevice *device) {
     ShutdownRdp();
     ShutdownGpuBackend();
 
-    InitGpuBackend(device, 6, SDL_GPU_SAMPLECOUNT_4);
+    InitGpuBackend(device, 6 * N64_LINES, SDL_GPU_SAMPLECOUNT_4);
     InitRdp();
     TestCpuPixelsStayUnderDraws();
     TestGrownImageKeepsItsRows();
@@ -1392,7 +1401,7 @@ int main(void) {
             {0.0f, 0.0f, 0.0f, 1.0f},
         }
     );
-    InitGpuBackend(device, 2, SDL_GPU_SAMPLECOUNT_1);
+    InitGpuBackend(device, 2 * N64_LINES, SDL_GPU_SAMPLECOUNT_1);
     InitRdp();
     InitRsp();
     TestFill();
@@ -1415,7 +1424,7 @@ int main(void) {
     // Upscaled, a pixel in memory averages the target's, so the N64's own
     // sampling shows only at its resolution. A texture drawn before is
     // uploaded again to the new backend's atlas.
-    InitGpuBackend(device, 1, SDL_GPU_SAMPLECOUNT_1);
+    InitGpuBackend(device, 1 * N64_LINES, SDL_GPU_SAMPLECOUNT_1);
     InitRdp();
     TestFilteredTexelsOneForOne();
     TestCopiedTexture();
@@ -1424,9 +1433,34 @@ int main(void) {
     ShutdownRdp();
     ShutdownGpuBackend();
 
+    // At heights that aren't whole multiples of the N64's, such as 1080p's
+    // 4.5 and 1000's 4.17, the N64's pixels span either of two widths of
+    // the target's, and what the CPU writes, the GPU draws and the copies
+    // move still reads back as it was
+    InitGpuBackend(device, 1080, SDL_GPU_SAMPLECOUNT_1);
+    InitRdp();
+    TestFill();
+    TestCpuPixelsStayUnderDraws();
+    TestGrownImageKeepsItsRows();
+    TestCopiedTargetReadsBack();
+    TestCopiedTexture();
+    TestDepth();
+    ShutdownRdp();
+    ShutdownGpuBackend();
+    InitGpuBackend(device, 1000, SDL_GPU_SAMPLECOUNT_4);
+    InitRdp();
+    TestFill();
+    TestCpuPixelsStayUnderDraws();
+    TestGrownImageKeepsItsRows();
+    TestCopiedTargetReadsBack();
+    TestCopiedTexture();
+    TestDepth();
+    ShutdownRdp();
+    ShutdownGpuBackend();
+
     // At the player's usual scale, each pixel of memory spans six of the
     // target's
-    InitGpuBackend(device, 6, SDL_GPU_SAMPLECOUNT_1);
+    InitGpuBackend(device, 6 * N64_LINES, SDL_GPU_SAMPLECOUNT_1);
     InitRdp();
     TestUpscaledTexelsStartAtTheirCorner();
     TestCpuPixelsStayUnderDraws();

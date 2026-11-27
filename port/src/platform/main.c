@@ -4,7 +4,7 @@
  * sixtieth of a second it reads the controllers, raises the video retrace
  * that drives the game, and shows the frame buffer that the retrace chose.
  *
- *     mariogolf64 [--scale N] [--fullscreen] [--save PATH] [--config PATH]
+ *     mariogolf64 [--scale N] [--resolution HEIGHT] [--fullscreen] [--save PATH] [--config PATH]
  *                 [--gpu-debug] [--headless] [--frames N] [--game-frames N]
  *                 [--screenshot PATH]
  *                 [--input-script PATH] [--record PATH] [--version] [ROM]
@@ -126,8 +126,11 @@ static void LoadSettings(Options *options) {
         options->romPath = f_Config.romPath;
     }
 
-    if (options->renderScale == 0) {
+    // A size on the command line, either way, takes precedence over both of
+    // the settings'
+    if (options->renderScale == 0 && options->renderHeight == 0) {
         options->renderScale = f_Config.renderScale;
+        options->renderHeight = f_Config.renderHeight;
     }
 
     options->isFullscreen = options->isFullscreen || f_Config.isFullscreen || IS_ALWAYS_FULLSCREEN;
@@ -287,21 +290,37 @@ static uint8_t *ChooseRom(size_t *size) {
     return rom;
 }
 
-// The renderer draws at a whole multiple of the N64's resolution: the
-// least that covers the display's height
-static int ChooseRenderScale(ScreenFit fit) {
+// The height that the renderer draws at, unless the player chose one: the
+// display's own, so that a full screen shows the renderer's pixels one to
+// one, or with fit = integer, the most whole multiple of the N64's that fits
+static int ChooseRenderHeight(ScreenFit fit) {
     const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
-    int scale = WINDOW_SCALE;
+    int height = SCREEN_HEIGHT * WINDOW_SCALE;
 
     if (mode != NULL && mode->w > 0 && mode->h > 0) {
         const float density = (mode->pixel_density > 0.0f) ? mode->pixel_density : 1.0f;
-        const uint32_t width = (uint32_t)SDL_ceilf((float)mode->w * density);
-        const uint32_t height = (uint32_t)SDL_ceilf((float)mode->h * density);
+        const uint32_t displayWidth = (uint32_t)SDL_ceilf((float)mode->w * density);
+        const uint32_t displayHeight = (uint32_t)SDL_ceilf((float)mode->h * density);
 
-        scale = (int)ChooseScreenScale(width, height, fit);
+        height = (fit == SCREEN_FIT_INTEGER) ?
+            (int)ChooseScreenScale(displayWidth, displayHeight, fit) * SCREEN_HEIGHT :
+            (int)SDL_min(displayHeight, (uint32_t)CONFIG_RESOLUTION_MAX);
     }
 
-    return SDL_clamp(scale, 1, CONFIG_SCALE_MAX);
+    return height;
+}
+
+// The height that the renderer draws at: the one that the player chose,
+// either as a height or as a multiple of the N64's, or else the display's
+static uint32_t RenderHeightOf(const Options *options, ScreenFit fit) {
+    int height = options->renderHeight;
+
+    if (height == 0) {
+        height = (options->renderScale > 0) ? options->renderScale * SCREEN_HEIGHT :
+                                              ChooseRenderHeight(fit);
+    }
+
+    return (uint32_t)SDL_clamp(height, CONFIG_RESOLUTION_MIN, CONFIG_RESOLUTION_MAX);
 }
 
 // The save goes to the --save file, or else to the player's own, in the
@@ -426,7 +445,7 @@ static SDL_GPUSampleCount SampleCountOf(AntialiasingChoice choice) {
 }
 
 static bool OpenWindow(const Options *options) {
-    int scale;
+    uint32_t renderHeight;
 
     f_Device = CreateGpuDevice(options->isGpuDebug);
     if (f_Device == NULL) {
@@ -452,15 +471,14 @@ static bool OpenWindow(const Options *options) {
         }
     }
 
-    scale = (options->renderScale > 0) ? options->renderScale :
-                                         ChooseRenderScale(ScreenFitOf(f_Config.fit));
-    InitGpuBackend(f_Device, (uint32_t)scale, SampleCountOf(f_Config.antialiasing));
+    renderHeight = RenderHeightOf(options, ScreenFitOf(f_Config.fit));
+    InitGpuBackend(f_Device, renderHeight, SampleCountOf(f_Config.antialiasing));
     // SDL_GPUSampleCount counts up from one sample in powers of two
     SDL_Log(
-        "Drawing with %s at %dx%d, %d sample(s) a pixel",
+        "Drawing with %s at %ux%u, %d sample(s) a pixel",
         SDL_GetGPUDeviceDriver(f_Device),
-        SCREEN_WIDTH * scale,
-        SCREEN_HEIGHT * scale,
+        GpuBackendTargetPixels(SCREEN_WIDTH),
+        renderHeight,
         1 << (int)GpuBackendSampleCount()
     );
     InitRdp();
@@ -761,7 +779,7 @@ static void RememberWindow(void) {
 // they go in the order that each needs: the renderer's targets before the
 // backend, and the backend before the device. A game that won't halt
 // still holds them, so the program leaves without releasing anything.
-static bool ShutDown(const char *screenshotPath) {
+static bool ShutDown(const char *screenshotPath, const char *renderedScreenshotPath) {
     bool isOutputWhole = true;
 
     RememberWindow();
@@ -780,6 +798,11 @@ static bool ShutDown(const char *screenshotPath) {
 
     CloseAudioOutput();
     if (screenshotPath != NULL && !SaveScreenImage(f_ShownFramebuffer, screenshotPath)) {
+        isOutputWhole = false;
+    }
+
+    if (renderedScreenshotPath != NULL &&
+        !SaveRenderedImage(f_ShownFramebuffer, renderedScreenshotPath)) {
         isOutputWhole = false;
     }
 
@@ -974,7 +997,7 @@ int main(int argc, char *argv[]) {
         );
     }
 
-    if (!ShutDown(options.screenshotPath) || !isFinished) {
+    if (!ShutDown(options.screenshotPath, options.renderedScreenshotPath) || !isFinished) {
         FreeInputScript(script);
         SDL_free(rom);
         return EXIT_FAILURE;

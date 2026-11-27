@@ -13,9 +13,11 @@ typedef struct Options {
     const char *savePath;
     const char *configPath;
     const char *screenshotPath;
+    const char *renderedScreenshotPath; // At the renderer's resolution
     const char *inputScriptPath;
     const char *recordingPath;
     int renderScale; // 0 to choose from the display
+    int renderHeight; // In pixels, or 0 to take renderScale's
     long frameLimit; // Retraces to run, or 0 for no limit
     long gameFrameLimit; // The game's frames to run, or 0 for no limit
     bool isFullscreen;

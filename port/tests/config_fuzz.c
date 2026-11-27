@@ -88,6 +88,7 @@ static bool IsPositionValid(int position) {
 static void CheckConfig(const Config *config) {
     FUZZ_CHECK(SDL_strnlen(config->romPath, CONFIG_PATH_SIZE) < CONFIG_PATH_SIZE);
     FUZZ_CHECK(config->renderScale >= 0 && config->renderScale <= CONFIG_SCALE_MAX);
+    FUZZ_CHECK(config->renderHeight >= 0 && config->renderHeight <= CONFIG_RESOLUTION_MAX);
     FUZZ_CHECK((int)config->present >= PRESENT_MAILBOX && config->present <= PRESENT_IMMEDIATE);
     FUZZ_CHECK(IsWindowSizeValid(config->windowWidth));
     FUZZ_CHECK(IsWindowSizeValid(config->windowHeight));
@@ -100,6 +101,7 @@ static void CheckConfig(const Config *config) {
 static bool IsSameConfig(const Config *a, const Config *b) {
     return SDL_strcmp(a->romPath, b->romPath) == 0 &&
         a->renderScale == b->renderScale &&
+        a->renderHeight == b->renderHeight &&
         a->isFullscreen == b->isFullscreen &&
         a->present == b->present &&
         a->windowWidth == b->windowWidth &&

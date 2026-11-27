@@ -71,17 +71,21 @@ typedef struct FrameConstants {
     uint32_t coversSamples;
 } FrameConstants;
 
+// The N64's lines that a target's height scales from: the backend draws
+// its 240 lines in renderHeight of the host's
+#define N64_LINES 240u
+
 // Where the write_target shaders put the N64's pixels, as their std140
 // block lays it out
 typedef struct WritePlacement {
-    uint32_t top; // In the target's pixels
-    uint32_t scale;
+    uint32_t firstRow; // The first of the N64's rows written
+    uint32_t renderHeight;
     uint32_t unused[2];
 } WritePlacement;
 
 static struct {
     SDL_GPUDevice *device;
-    uint32_t scale;
+    uint32_t renderHeight; // The host's pixels for the N64's N64_LINES
     SDL_GPUSampleCount sampleCount;
     SDL_GPUTextureFormat depthFormat;
     SDL_GPUShader *vertexShader;
@@ -570,8 +574,25 @@ static SDL_GPUGraphicsPipeline *CreateWritePipeline(void) {
     return pipeline;
 }
 
-void InitGpuBackend(SDL_GPUDevice *device, uint32_t scale, SDL_GPUSampleCount sampleCount) {
-    SDL_assert(device != NULL && scale >= 1);
+// The edge in a target's pixels of the N64's pixel edge n, rounded to the
+// nearest. Each of the N64's pixels covers the target's pixels from its
+// left edge's to its right edge's, so that at a scale that isn't whole,
+// neighbors still meet without a gap or an overlap.
+static uint32_t ToTarget(uint32_t n) {
+    return (uint32_t)((((uint64_t)n * f_Gpu.renderHeight) + (N64_LINES / 2)) / N64_LINES);
+}
+
+// The target's pixels that count of the N64's, from first, cover
+static uint32_t TargetSpan(uint32_t first, uint32_t count) {
+    return ToTarget(first + count) - ToTarget(first);
+}
+
+void InitGpuBackend(
+    SDL_GPUDevice *device,
+    uint32_t renderHeight,
+    SDL_GPUSampleCount sampleCount
+) {
+    SDL_assert(device != NULL && renderHeight >= N64_LINES);
     SDL_zero(f_Gpu);
     f_Gpu.device = device;
     f_Gpu.recordingLock = SDL_CreateMutex();
@@ -579,7 +600,7 @@ void InitGpuBackend(SDL_GPUDevice *device, uint32_t scale, SDL_GPUSampleCount sa
         PcFatalError("Can't create the GPU's recording lock: %s", SDL_GetError());
     }
 
-    f_Gpu.scale = scale;
+    f_Gpu.renderHeight = renderHeight;
     f_Gpu.depthFormat = ChooseDepthFormat();
     f_Gpu.sampleCount = ChooseSampleCount(sampleCount);
     f_Gpu.vertexShader = CreateGpuShader(
@@ -654,8 +675,12 @@ void ShutdownGpuBackend(void) {
     SDL_zero(f_Gpu);
 }
 
-uint32_t GpuBackendScale(void) {
-    return f_Gpu.scale;
+uint32_t GpuBackendRenderHeight(void) {
+    return f_Gpu.renderHeight;
+}
+
+uint32_t GpuBackendTargetPixels(uint32_t n64Pixels) {
+    return ToTarget(n64Pixels);
 }
 
 SDL_GPUSampleCount GpuBackendSampleCount(void) {
@@ -686,8 +711,8 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
         target->texture = CreateTexture(
             f_Gpu.depthFormat,
             DEPTH_USAGE,
-            width * f_Gpu.scale,
-            height * f_Gpu.scale,
+            ToTarget(width),
+            ToTarget(height),
             1,
             f_Gpu.sampleCount
         );
@@ -698,8 +723,8 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
     target->resolved = CreateTexture(
         COLOR_FORMAT,
         SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        width * f_Gpu.scale,
-        height * f_Gpu.scale,
+        ToTarget(width),
+        ToTarget(height),
         1,
         SDL_GPU_SAMPLECOUNT_1
     );
@@ -709,8 +734,8 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
         target->texture = CreateTexture(
             COLOR_FORMAT,
             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-            width * f_Gpu.scale,
-            height * f_Gpu.scale,
+            ToTarget(width),
+            ToTarget(height),
             1,
             f_Gpu.sampleCount
         );
@@ -807,19 +832,23 @@ static void CopyPixels(
     uint32_t width,
     uint32_t height
 ) {
-    uint32_t scale = f_Gpu.scale;
+    // At a scale that isn't whole, the same pixels can span one more of
+    // the target's at one place than another; the copy takes the fewer, so
+    // that it stays within both textures
+    uint32_t copyWidth = SDL_min(TargetSpan(sourceX, width), TargetSpan(x, width));
+    uint32_t copyHeight = SDL_min(TargetSpan(sourceY, height), TargetSpan(y, height));
     SDL_GPUTextureLocation from;
     SDL_GPUTextureLocation to;
 
     SDL_zero(from);
     from.texture = source;
-    from.x = sourceX * scale;
-    from.y = sourceY * scale;
+    from.x = ToTarget(sourceX);
+    from.y = ToTarget(sourceY);
     SDL_zero(to);
     to.texture = destination;
-    to.x = x * scale;
-    to.y = y * scale;
-    SDL_CopyGPUTextureToTexture(copy, &from, &to, width * scale, height * scale, 1, false);
+    to.x = ToTarget(x);
+    to.y = ToTarget(y);
+    SDL_CopyGPUTextureToTexture(copy, &from, &to, copyWidth, copyHeight, 1, false);
 }
 
 // Copies a color target's samples and its resolved pixels alike, so that
@@ -1001,10 +1030,10 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
         if (!hasScissor || SDL_memcmp(&draw->scissor, &boundScissor, sizeof(boundScissor)) != 0) {
             SDL_Rect scissor;
 
-            scissor.x = draw->scissor.left * (int)f_Gpu.scale;
-            scissor.y = draw->scissor.top * (int)f_Gpu.scale;
-            scissor.w = (draw->scissor.right - draw->scissor.left) * (int)f_Gpu.scale;
-            scissor.h = (draw->scissor.bottom - draw->scissor.top) * (int)f_Gpu.scale;
+            scissor.x = (int)ToTarget((uint32_t)draw->scissor.left);
+            scissor.y = (int)ToTarget((uint32_t)draw->scissor.top);
+            scissor.w = (int)ToTarget((uint32_t)draw->scissor.right) - scissor.x;
+            scissor.h = (int)ToTarget((uint32_t)draw->scissor.bottom) - scissor.y;
             SDL_SetGPUScissor(render, &scissor);
             boundScissor = draw->scissor;
             hasScissor = true;
@@ -1166,34 +1195,23 @@ static void BlitTexture(
     SDL_BlitGPUTexture(commands, &blit);
 }
 
-void BackendReadTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba) {
+// Downloads width by height pixels from the texture's top left, after the
+// commands, which it submits, and waits for them
+static void DownloadTexture(
+    SDL_GPUCommandBuffer *commands,
+    SDL_GPUTexture *source,
+    uint32_t width,
+    uint32_t height,
+    uint32_t *rgba
+) {
     uint32_t byteCount = width * height * (uint32_t)sizeof(uint32_t);
-    SDL_GPUCommandBuffer *commands = AcquireCommandBuffer();
-    SDL_GPUTexture *source = target->resolved;
     SDL_GPUTextureRegion region;
     SDL_GPUTextureTransferInfo destination;
     SDL_GPUCopyPass *copy;
     SDL_GPUFence *fence;
     const uint8_t *mapped;
 
-    SDL_assert(!target->isDepth);
     ReserveTransfer(&f_Gpu.pixelDownload, byteCount, SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD);
-    if (f_Gpu.scale != 1) {
-        // Down to the N64's pixels, each the average of those it covers
-        source = UseStaging(width, height);
-        BlitTexture(
-            commands,
-            target->resolved,
-            width * f_Gpu.scale,
-            height * f_Gpu.scale,
-            source,
-            0,
-            width,
-            height,
-            SDL_GPU_FILTER_LINEAR
-        );
-    }
-
     SDL_zero(region);
     region.texture = source;
     region.w = width;
@@ -1223,6 +1241,35 @@ void BackendReadTarget(GfxTarget *target, uint32_t width, uint32_t height, uint3
     SDL_UnmapGPUTransferBuffer(f_Gpu.device, f_Gpu.pixelDownload.buffer);
 }
 
+void BackendReadTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba) {
+    SDL_GPUCommandBuffer *commands = AcquireCommandBuffer();
+    SDL_GPUTexture *source = target->resolved;
+
+    SDL_assert(!target->isDepth);
+    if (f_Gpu.renderHeight != N64_LINES) {
+        // Down to the N64's pixels, each the average of those it covers
+        source = UseStaging(width, height);
+        BlitTexture(
+            commands,
+            target->resolved,
+            ToTarget(width),
+            ToTarget(height),
+            source,
+            0,
+            width,
+            height,
+            SDL_GPU_FILTER_LINEAR
+        );
+    }
+
+    DownloadTexture(commands, source, width, height, rgba);
+}
+
+void GpuReadRenderedTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba) {
+    SDL_assert(!target->isDepth);
+    DownloadTexture(AcquireCommandBuffer(), target->resolved, ToTarget(width), ToTarget(height), rgba);
+}
+
 // Draws the staging texture's top rows into a multisampled target, each of
 // the N64's pixels a square of the target's, and resolves the target
 static void DrawStagingIntoTarget(
@@ -1244,8 +1291,8 @@ static void DrawStagingIntoTarget(
     color.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
     color.resolve_texture = target->resolved;
     SDL_zero(placement);
-    placement.top = firstRow * f_Gpu.scale;
-    placement.scale = f_Gpu.scale;
+    placement.firstRow = firstRow;
+    placement.renderHeight = f_Gpu.renderHeight;
     SDL_PushGPUFragmentUniformData(commands, 0, &placement, sizeof(placement));
     render = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
     if (render == NULL) {
@@ -1253,9 +1300,9 @@ static void DrawStagingIntoTarget(
     }
 
     SDL_zero(viewport);
-    viewport.y = (float)placement.top;
-    viewport.w = (float)(width * f_Gpu.scale);
-    viewport.h = (float)(rowCount * f_Gpu.scale);
+    viewport.y = (float)ToTarget(firstRow);
+    viewport.w = (float)ToTarget(width);
+    viewport.h = (float)TargetSpan(firstRow, rowCount);
     viewport.max_depth = 1.0f;
     SDL_BindGPUGraphicsPipeline(render, f_Gpu.writePipeline);
     SDL_SetGPUViewport(render, &viewport);
@@ -1291,7 +1338,7 @@ void BackendWriteTarget(
     SDL_UnmapGPUTransferBuffer(f_Gpu.device, f_Gpu.pixelUpload.buffer);
 
     // Only a blit or a draw scales, and only a draw reaches samples
-    if (f_Gpu.scale != 1 || IsMultisampled(target)) {
+    if (f_Gpu.renderHeight != N64_LINES || IsMultisampled(target)) {
         destinationTexture = UseStaging(width, rowCount);
         destinationRow = 0;
     }
@@ -1313,17 +1360,17 @@ void BackendWriteTarget(
     if (IsMultisampled(target)) {
         DrawStagingIntoTarget(commands, target, width, firstRow, rowCount);
     }
-    else if (f_Gpu.scale != 1) {
-        // Each of the N64's pixels becomes a square of the target's
+    else if (f_Gpu.renderHeight != N64_LINES) {
+        // Each of the N64's pixels becomes a block of the target's
         BlitTexture(
             commands,
             destinationTexture,
             width,
             rowCount,
             target->texture,
-            firstRow * f_Gpu.scale,
-            width * f_Gpu.scale,
-            rowCount * f_Gpu.scale,
+            ToTarget(firstRow),
+            ToTarget(width),
+            TargetSpan(firstRow, rowCount),
             SDL_GPU_FILTER_NEAREST
         );
     }

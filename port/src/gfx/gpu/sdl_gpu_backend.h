@@ -18,11 +18,16 @@
 // saying why, where there's none.
 SDL_GPUDevice *CreateGpuDevice(bool isDebug);
 
-// Readies the backend to draw with the device, into targets scale times the
-// N64's resolution each way, with up to sampleCount samples a pixel: the
+// Readies the backend to draw with the device, into targets that draw the
+// N64's 240 lines in renderHeight of the host's, at least 240, and its
+// columns at the same scale, with up to sampleCount samples a pixel: the
 // most that the device has for both the color and the depth format. The
 // device must outlive the backend.
-void InitGpuBackend(SDL_GPUDevice *device, uint32_t scale, SDL_GPUSampleCount sampleCount);
+void InitGpuBackend(
+    SDL_GPUDevice *device,
+    uint32_t renderHeight,
+    SDL_GPUSampleCount sampleCount
+);
 
 // Waits for the GPU and releases everything that the backend created
 void ShutdownGpuBackend(void);
@@ -59,10 +64,20 @@ bool SubmitGpuCommands(SDL_GPUCommandBuffer *commands);
 // where SDL didn't take them
 SDL_GPUFence *SubmitGpuCommandsWithFence(SDL_GPUCommandBuffer *commands);
 
-uint32_t GpuBackendScale(void);
+// The host's pixels that the backend draws the N64's 240 lines in
+uint32_t GpuBackendRenderHeight(void);
+
+// The target's pixels from 0 to the N64's pixel edge n64Pixels: a
+// target's size, in the host's pixels, for one of the N64's size
+uint32_t GpuBackendTargetPixels(uint32_t n64Pixels);
 
 // The samples a pixel that the backend chose to draw with
 SDL_GPUSampleCount GpuBackendSampleCount(void);
+
+// Reads the color target of width by height of the N64's pixels as the
+// backend drew it, GpuBackendTargetPixels of each, waiting for the GPU, as
+// RGBA8 with red in the lowest byte
+void GpuReadRenderedTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba);
 
 // The texture that holds a color target, scaled
 SDL_GPUTexture *GpuTargetTexture(const GfxTarget *target);

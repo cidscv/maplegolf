@@ -105,6 +105,19 @@ static void TestScaleIsWithinItsLimits(void) {
     EXPECT(!PARSE(&options, "--scale", "9"));
 }
 
+// The resolution is a height in pixels, from the N64's 240 up
+static void TestResolutionIsWithinItsLimits(void) {
+    Options options;
+
+    EXPECT(!PARSE(&options, "--resolution", "239"));
+    EXPECT(PARSE(&options, "--resolution", "1440"));
+    EXPECT(options.renderHeight == 1440 && options.renderScale == 0);
+    EXPECT(PARSE(&options, "--resolution", STRING_OF(CONFIG_RESOLUTION_MAX)));
+    EXPECT(options.renderHeight == CONFIG_RESOLUTION_MAX);
+    EXPECT(!PARSE(&options, "--resolution", "4321"));
+    EXPECT(!PARSE(&options, "--resolution", "1080p"));
+}
+
 // Both counts of frames start at 1, each going to its own field
 static void TestFrameCountsStartAtOne(void) {
     Options options;
@@ -202,6 +215,7 @@ int main(void) {
     TestPathsGoToTheirFields();
     TestSwitchesSetTheirFields();
     TestScaleIsWithinItsLimits();
+    TestResolutionIsWithinItsLimits();
     TestFrameCountsStartAtOne();
     TestNumbersAreWholeWords();
     TestFrameCountsEndAtLargestInt32();

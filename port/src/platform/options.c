@@ -14,9 +14,10 @@
 
 static void PrintUsage(const char *program) {
     SDL_Log(
-        "Usage: %s [--scale N] [--fullscreen] [--save PATH] [--config PATH] [--gpu-debug] "
-        "[--headless] "
-        "[--frames N] [--game-frames N] [--screenshot PATH] [--input-script PATH] "
+        "Usage: %s [--scale N] [--resolution HEIGHT] [--fullscreen] [--save PATH] [--config PATH] "
+        "[--gpu-debug] [--headless] "
+        "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
+        "[--input-script PATH] "
         "[--record PATH] [--version] [ROM]",
         program
     );
@@ -52,6 +53,17 @@ bool ParseOptions(int argc, char **argv, Options *options) {
             }
             options->renderScale = (int)number;
         }
+        else if (SDL_strcmp(argument, "--resolution") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], CONFIG_RESOLUTION_MIN, CONFIG_RESOLUTION_MAX, &number)) {
+                SDL_Log(
+                    "The resolution must be from %d to %d",
+                    CONFIG_RESOLUTION_MIN,
+                    CONFIG_RESOLUTION_MAX
+                );
+                return false;
+            }
+            options->renderHeight = (int)number;
+        }
         else if (SDL_strcmp(argument, "--save") == 0 && i + 1 < argc) {
             options->savePath = argv[++i];
         }
@@ -72,6 +84,9 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         }
         else if (SDL_strcmp(argument, "--screenshot") == 0 && i + 1 < argc) {
             options->screenshotPath = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--render-screenshot") == 0 && i + 1 < argc) {
+            options->renderedScreenshotPath = argv[++i];
         }
         else if (SDL_strcmp(argument, "--input-script") == 0 && i + 1 < argc) {
             options->inputScriptPath = argv[++i];
