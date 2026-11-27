@@ -63,6 +63,10 @@ void InitRdp(void);
 void ShutdownRdp(void);
 void ResetRdpForTask(void);
 
+// Whether texture rectangles across the screen repeat their texture into a
+// wide screen's margins, between the game's PC_GFX_TAG_REPEAT_* tags
+void SetRdpRepeatsIntoMargins(bool repeats);
+
 // Runs one RDP command, other than the texture rectangles, which need the
 // two words that follow them in the display list
 void RunRdpCommand(uint32_t w0, uintptr_t w1, const RcpMemory *memory);

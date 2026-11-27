@@ -160,11 +160,19 @@ void ShutdownRdp(void) {
     f_Rdp.colorImage = NULL;
 }
 
+// Whether texture rectangles across the screen repeat into the margins
+static bool f_RepeatsIntoMargins;
+
 void ResetRdpForTask(void) {
     // A task starts with no color image of its own, but the RDP's other
     // state carries over from the last, as on the N64
     f_Rdp.colorImage = NULL;
+    f_RepeatsIntoMargins = false;
     BeginColorImagesTask();
+}
+
+void SetRdpRepeatsIntoMargins(bool repeats) {
+    f_RepeatsIntoMargins = repeats;
 }
 
 void InvalidateRdpMaterial(void) {
@@ -1430,15 +1438,47 @@ static void FillDepthImage(const Rectangle *rectangle) {
     }
 }
 
-// On a wide screen, a fill across the whole image reaches as far again to
-// each side, so that it fills the margins beside the N64's pixels too, as
-// far as the scissor lets it
+// The columns that the game leaves black at each side of its 3D view
+#define SCREEN_BORDER_COLUMNS 8.0f
+
+// The sides of the game's own scissor within the image. On a wide screen,
+// the GPU's scissor reaches into the margins wherever the game's comes
+// within the border, for the 3D view; a rectangle that doesn't span the
+// image keeps to the game's, as the N64 cut it off.
+static float ScissorLeft(void) {
+    return (float)f_Rdp.scissor.left;
+}
+
+static float ScissorRight(void) {
+    return (float)SDL_min(f_Rdp.scissor.right, f_Rdp.colorImageWidth);
+}
+
+// Whether a rectangle spans the image, from within its border at each side
+static bool SpansImage(const Rectangle *rectangle) {
+    const float width = (float)f_Rdp.colorImageWidth;
+
+    return rectangle->left <= SCREEN_BORDER_COLUMNS &&
+        rectangle->right >= width - SCREEN_BORDER_COLUMNS - 1.0f;
+}
+
+// On a wide screen, a fill that spans the image, such as a clear or the
+// bars above and below a view, reaches as far again to each side, so that
+// it fills the margins beside the N64's pixels too, as far as the scissor
+// lets it. Any other stays within the image, as on the N64's screen.
 static void ReachIntoMargins(Rectangle *rectangle) {
     const float width = (float)f_Rdp.colorImageWidth;
 
-    if (RspScreenWidening() > 1.0f && rectangle->left <= 0.0f && rectangle->right >= width) {
+    if (RspScreenWidening() <= 1.0f) {
+        return;
+    }
+
+    if (SpansImage(rectangle)) {
         rectangle->left = -width;
         rectangle->right = 2.0f * width;
+    }
+    else {
+        rectangle->left = SDL_max(rectangle->left, ScissorLeft());
+        rectangle->right = SDL_min(rectangle->right, ScissorRight());
     }
 }
 
@@ -1581,31 +1621,71 @@ static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s
     return true;
 }
 
-// The columns that the game leaves black at each side of its 3D view
-#define SCREEN_BORDER_COLUMNS 8.0f
+// Whether the combiner, in the cycles that the cycle type runs, takes any
+// input from a texture: a rectangle drawn without one is a fill of color
+static bool DoesCombinerReadTexels(void) {
+    uint32_t combine[4];
+    int cycleCount = (CycleType() == CYCLE_TWO) ? 4 : 2;
+    int i;
+    int shift;
 
-// On a wide screen, a texture rectangle across the screen, from within its
-// border at each side, whose texture repeats across, as the distant
-// scenery's strips do, reaches as far again to each side: its texture goes
-// on repeating into the margins, as far as the scissor lets it
-static void ReachWrappedTextureIntoMargins(
+    UnpackCombiner(f_Rdp.combineHigh, f_Rdp.combineLow, combine);
+    for (i = 0; i < cycleCount; i++) {
+        for (shift = 0; shift < 32; shift += 8) {
+            uint32_t input = (combine[i] >> shift) & 0xFF;
+
+            if (input == COMBINER_TEXEL0 || input == COMBINER_TEXEL1 ||
+                input == COMBINER_TEXEL0_ALPHA || input == COMBINER_TEXEL1_ALPHA) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// On a wide screen, a texture rectangle stays within the image, as the
+// N64's screen cut off what lay past its sides: a sprite that slides in
+// from beyond them doesn't show in the margins. Between the game's
+// PC_GFX_TAG_REPEAT_* tags, one that spans the image with a texture that
+// repeats across, as the distant scenery's strips do, instead reaches as
+// far again to each side, its texture repeating on into the margins.
+// Coordinates are the texture's at the left edge, which the rectangle's
+// columns step through by step: S's, or T's for a flipped one.
+static void FitTextureRectangleToScreen(
     Rectangle *rectangle,
     int tileIndex,
-    float *s,
-    float sStep
+    bool isFlipped,
+    float *coordinate,
+    float step
 ) {
     const RdpTile *tile = &f_Rdp.tmem.tiles[tileIndex];
     const float width = (float)f_Rdp.colorImageWidth;
+    float left;
 
-    if (RspScreenWidening() <= 1.0f || tile->s.maskBits == 0 || tile->s.isClamped ||
-        rectangle->left > SCREEN_BORDER_COLUMNS ||
-        rectangle->right < width - SCREEN_BORDER_COLUMNS - 1.0f) {
+    if (RspScreenWidening() <= 1.0f) {
         return;
     }
 
-    *s -= sStep * (rectangle->left + width);
-    rectangle->left = -width;
-    rectangle->right = 2.0f * width;
+    // Without a texture, it fills a color, as the bars above and below
+    // the free camera's view do
+    if (CycleType() != CYCLE_COPY && !DoesCombinerReadTexels()) {
+        ReachIntoMargins(rectangle);
+        return;
+    }
+
+    if (f_RepeatsIntoMargins && !isFlipped && tile->s.maskBits != 0 && !tile->s.isClamped &&
+        SpansImage(rectangle)) {
+        left = -width;
+        rectangle->right = 2.0f * width;
+    }
+    else {
+        left = SDL_max(rectangle->left, ScissorLeft());
+        rectangle->right = SDL_min(rectangle->right, ScissorRight());
+    }
+
+    *coordinate += step * (left - rectangle->left);
+    rectangle->left = left;
 }
 
 void DrawRdpTextureRectangle(
@@ -1639,8 +1719,11 @@ void DrawRdpTextureRectangle(
         kind = MATERIAL_KIND_COPY;
     }
 
-    if (!isFlipped) {
-        ReachWrappedTextureIntoMargins(&rectangle, tileIndex, &s, sStep);
+    if (isFlipped) {
+        FitTextureRectangleToScreen(&rectangle, tileIndex, true, &t, tStep);
+    }
+    else {
+        FitTextureRectangleToScreen(&rectangle, tileIndex, false, &s, sStep);
     }
 
     width = rectangle.right - rectangle.left;

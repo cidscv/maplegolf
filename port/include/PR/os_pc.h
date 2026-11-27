@@ -133,6 +133,13 @@ void osPcPreempt(void);
 #define osPcIsPreemptPending() __atomic_load_n(&osPcPreemptPending, __ATOMIC_RELAXED)
 #define osPcReachPreemptionPoint() (osPcIsPreemptPending() ? osPcPreempt() : (void)0)
 
+/* Tags that the game's display lists carry, in G_NOOP commands, for the
+   port's renderer alone. Between the two, texture rectangles across the
+   screen repeat their texture on into a wide screen's margins, as the
+   distant scenery's strips may. */
+#define PC_GFX_TAG_REPEAT_INTO_MARGINS 0x57494445u
+#define PC_GFX_TAG_REPEAT_END 0x454E4421u
+
 #ifdef __cplusplus
 }
 #endif

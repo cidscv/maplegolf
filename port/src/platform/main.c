@@ -520,7 +520,7 @@ static bool OpenWindow(const Options *options) {
     SDL_Log(
         "Drawing with %s at %ux%u, %d sample(s) a pixel",
         SDL_GetGPUDeviceDriver(f_Device),
-        GpuBackendTargetPixels(SCREEN_WIDTH),
+        GpuBackendScreenPixelWidth(),
         renderHeight,
         1 << (int)GpuBackendSampleCount()
     );

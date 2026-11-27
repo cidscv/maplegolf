@@ -738,6 +738,10 @@ void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight) {
     f_Gpu.screenPixelWidth = width;
 }
 
+uint32_t GpuBackendScreenPixelWidth(void) {
+    return f_Gpu.screenPixelWidth;
+}
+
 uint32_t GpuTargetPixelWidth(const GfxTarget *target) {
     return target->pixelWidth;
 }

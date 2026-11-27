@@ -88,6 +88,18 @@ Recorded in `22-baseline.txt`.
 | 22-1 | On course select, the course island is invisible: only the water and the UI show | fixed; the game draws the icons at the primitive's depth 0x7FFF, past G_MAXZ * 32, which the port put just past the GPU's far plane, so the GPU clipped them |
 | 22-2 | Upscaled, a faint line crosses the course select's island where its two texture strips meet | open; at 6x (1440p), both before and after the change to any height; each strip's filtering stops at its own edge |
 
+## Session 23: widescreen
+
+Recorded in `23-widescreen.txt`, at 16:9.
+
+| ID   | Note                                                                       | Status |
+|------|----------------------------------------------------------------------------|--------|
+| 23-1 | In free camera mode, the black bars at the top and bottom cover only the 4:3 part | fixed; the game draws them as rectangles without a texture from within its border, which now fill the margins too |
+| 23-2 | In free camera mode, a character icon shows past the right edge of the 4:3 screen | fixed; on a wide screen, 2D rectangles keep to the game's scissor, so what lies past the N64's screen stays hidden |
+| 23-3 | The scorecard glitches on the right side of the screen at the end           | fixed; the distant scenery's repeating strips reached into the margins by any repeating texture, the scorecard's too; the game now tags the scenery's alone, and 2D keeps to the game's scissor |
+| 23-4 | The scorecard's dimming covers only the 4:3 part, so the margins look brighter | open; for the HUD's wide-screen pass |
+| 23-5 | The background had "infinity trees on a conveyor belt" in the margins, and the distant hills stopped at the 4:3 edge | fixed; the distant scenery's strips now repeat on into the margins |
+
 ## Found by replays and comparisons
 
 Not noted while playing, but seen in the port's own runs.

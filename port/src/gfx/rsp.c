@@ -987,8 +987,16 @@ void RunRspTask(const Gfx *displayList) {
             case G_BRANCH_Z:
             case G_RDPHALF_1:
             case G_RDPHALF_2:
-            case G_SPNOOP:
             case G_NOOP:
+                if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_INTO_MARGINS) {
+                    SetRdpRepeatsIntoMargins(true);
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_END) {
+                    SetRdpRepeatsIntoMargins(false);
+                }
+
+                break;
+            case G_SPNOOP:
             case G_LOAD_UCODE:
             case G_DMA_IO:
                 // The game neither branches on depth nor loads microcode

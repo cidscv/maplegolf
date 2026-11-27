@@ -80,6 +80,10 @@ SDL_GPUSampleCount GpuBackendSampleCount(void);
 // after it; 4:3 until then.
 void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight);
 
+// The width of the N64's screen's targets in the host's pixels, margins
+// and all
+uint32_t GpuBackendScreenPixelWidth(void);
+
 // The target's whole width in the host's pixels, margins and all
 uint32_t GpuTargetPixelWidth(const GfxTarget *target);
 

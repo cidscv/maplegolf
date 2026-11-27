@@ -2995,6 +2995,11 @@ void DrawBackdrop(Gfx **displayListHead, CameraView *view, s32 cameraIndex) {
     }
 
     yawOffset = g_SkyState.yaws[cameraIndex] * BACKDROP_YAW_TEXELS * (1 / FULL_TURN_RADIANS);
+#ifdef TARGET_PC
+    // The strips repeat around the horizon, so a wide screen draws them on
+    // into its margins
+    gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_INTO_MARGINS);
+#endif
     if (g_Scene == SCENE_STAFF_ROLL) {
         stripY =
             (s32)((BACKDROP_HORIZON_LEVEL - g_SkyState.horizonLevels[cameraIndex]) * view->zoom) -
@@ -3298,6 +3303,9 @@ void DrawBackdrop(Gfx **displayListHead, CameraView *view, s32 cameraIndex) {
     gDPPipeSync(gfx++);
     gDPSetDepthSource(gfx++, G_ZS_PIXEL);
     gDPPipeSync(gfx++);
+#ifdef TARGET_PC
+    gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_END);
+#endif
     *displayListHead = gfx;
 }
 
