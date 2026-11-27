@@ -14,7 +14,7 @@
 
 static void PrintUsage(const char *program) {
     SDL_Log(
-        "Usage: %s [--scale N] [--resolution HEIGHT] [--fullscreen] [--save PATH] [--config PATH] "
+        "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--fullscreen] [--save PATH] [--config PATH] "
         "[--gpu-debug] [--headless] "
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--input-script PATH] "
@@ -52,6 +52,25 @@ bool ParseOptions(int argc, char **argv, Options *options) {
                 return false;
             }
             options->renderScale = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--aspect") == 0 && i + 1 < argc) {
+            static const char *const names[] = {"4:3", "16:10", "16:9", "21:9", "auto"};
+            const char *name = argv[++i];
+            int choice;
+
+            for (choice = 0; choice < (int)SDL_arraysize(names); choice++) {
+                if (SDL_strcmp(name, names[choice]) == 0) {
+                    break;
+                }
+            }
+
+            if (choice == (int)SDL_arraysize(names)) {
+                SDL_Log("The aspect must be 4:3, 16:10, 16:9, 21:9 or auto");
+                return false;
+            }
+
+            options->hasAspect = true;
+            options->aspect = (AspectChoice)choice;
         }
         else if (SDL_strcmp(argument, "--resolution") == 0 && i + 1 < argc) {
             if (!ReadNumber(argv[++i], CONFIG_RESOLUTION_MIN, CONFIG_RESOLUTION_MAX, &number)) {

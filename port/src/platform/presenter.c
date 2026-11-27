@@ -26,8 +26,14 @@ static SDL_GPUTexture *f_MemoryScreen; // The CPU's frames
 static SDL_GPUTransferBuffer *f_Upload;
 static ScreenFit f_Fit;
 
-SDL_Rect FitScreenToWindow(uint32_t windowWidth, uint32_t windowHeight, ScreenFit fit) {
-    const uint32_t multiple = SDL_min(windowWidth / SCREEN_WIDTH, windowHeight / SCREEN_HEIGHT);
+SDL_Rect FitShapeToWindow(
+    uint32_t windowWidth,
+    uint32_t windowHeight,
+    uint32_t shapeWidth,
+    uint32_t shapeHeight,
+    ScreenFit fit
+) {
+    const uint32_t multiple = SDL_min(windowWidth / shapeWidth, windowHeight / shapeHeight);
     SDL_Rect area;
 
     if (fit == SCREEN_FIT_STRETCH) {
@@ -35,22 +41,26 @@ SDL_Rect FitScreenToWindow(uint32_t windowWidth, uint32_t windowHeight, ScreenFi
         area.h = (int)windowHeight;
     }
     else if (fit == SCREEN_FIT_INTEGER && multiple != 0) {
-        area.w = (int)(multiple * SCREEN_WIDTH);
-        area.h = (int)(multiple * SCREEN_HEIGHT);
+        area.w = (int)(multiple * shapeWidth);
+        area.h = (int)(multiple * shapeHeight);
     }
     // Whichever side runs out first limits the screen
-    else if ((uint64_t)windowWidth * SCREEN_HEIGHT <= (uint64_t)windowHeight * SCREEN_WIDTH) {
+    else if ((uint64_t)windowWidth * shapeHeight <= (uint64_t)windowHeight * shapeWidth) {
         area.w = (int)windowWidth;
-        area.h = (int)(((uint64_t)windowWidth * SCREEN_HEIGHT) / SCREEN_WIDTH);
+        area.h = (int)(((uint64_t)windowWidth * shapeHeight) / shapeWidth);
     }
     else {
         area.h = (int)windowHeight;
-        area.w = (int)(((uint64_t)windowHeight * SCREEN_WIDTH) / SCREEN_HEIGHT);
+        area.w = (int)(((uint64_t)windowHeight * shapeWidth) / shapeHeight);
     }
 
     area.x = ((int)windowWidth - area.w) / 2;
     area.y = ((int)windowHeight - area.h) / 2;
     return area;
+}
+
+SDL_Rect FitScreenToWindow(uint32_t windowWidth, uint32_t windowHeight, ScreenFit fit) {
+    return FitShapeToWindow(windowWidth, windowHeight, SCREEN_WIDTH, SCREEN_HEIGHT, fit);
 }
 
 uint32_t ChooseScreenScale(uint32_t displayWidth, uint32_t displayHeight, ScreenFit fit) {
@@ -222,7 +232,15 @@ static void BlitScreen(
     uint32_t screenWidth,
     uint32_t screenHeight
 ) {
-    const SDL_Rect area = FitScreenToWindow(swapchainWidth, swapchainHeight, f_Fit);
+    // The screen's shape in the N64's lines: 320 by 240, or wider on a
+    // wide screen
+    const SDL_Rect area = FitShapeToWindow(
+        swapchainWidth,
+        swapchainHeight,
+        (uint32_t)(((uint64_t)screenWidth * SCREEN_HEIGHT) / screenHeight),
+        SCREEN_HEIGHT,
+        f_Fit
+    );
     SDL_GPUBlitInfo blit;
 
     SDL_zero(blit);
@@ -279,7 +297,8 @@ static void DrawScreen(
             width,
             height,
             GpuTargetTexture(shown->target),
-            GpuBackendTargetPixels(shown->width),
+            (shown->width == SCREEN_WIDTH) ? GpuTargetPixelWidth(shown->target) :
+                                             GpuBackendTargetPixels(shown->width),
             GpuBackendTargetPixels(shown->height)
         );
     }
@@ -348,7 +367,7 @@ bool SaveRenderedImage(const void *framebuffer, const char *path) {
     }
 
     image = SDL_CreateSurface(
-        (int)GpuBackendTargetPixels(width),
+        (int)GpuTargetPixelWidth(target),
         (int)GpuBackendTargetPixels(height),
         SDL_PIXELFORMAT_RGBA32
     );
@@ -357,7 +376,7 @@ bool SaveRenderedImage(const void *framebuffer, const char *path) {
     }
     else {
         SDL_assert(image->pitch == image->w * BYTES_PER_TEXEL);
-        GpuReadRenderedTarget(target, width, height, image->pixels);
+        GpuReadRenderedTarget(target, height, image->pixels);
         isSaved = SDL_SavePNG(image, path);
         if (!isSaved) {
             SDL_Log("Can't save the screen to %s: %s", path, SDL_GetError());

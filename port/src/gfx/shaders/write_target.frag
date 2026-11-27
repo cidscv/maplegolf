@@ -8,8 +8,8 @@
 layout(set = 2, binding = 0) uniform sampler2D staging;
 
 layout(set = 3, binding = 0, std140) uniform Placement {
-    // The first of the N64's rows written, and the target's pixels for the
-    // N64's 240 lines
+    // The first of the N64's rows written, the target's pixels for the
+    // N64's 240 lines, and the target's pixels left of the N64's
     uvec4 placement;
 };
 
@@ -27,7 +27,10 @@ void main() {
 
     outColor = texelFetch(
         staging,
-        ivec2(N64Pixel(pixel.x, renderHeight), N64Pixel(pixel.y, renderHeight) - placement.x),
+        ivec2(
+            N64Pixel(pixel.x - placement.z, renderHeight),
+            N64Pixel(pixel.y, renderHeight) - placement.x
+        ),
         0
     );
 }

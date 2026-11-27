@@ -29,6 +29,16 @@ typedef enum ScreenFit {
 // The rectangle of the window's pixels that the screen fills, centered
 SDL_Rect FitScreenToWindow(uint32_t windowWidth, uint32_t windowHeight, ScreenFit fit);
 
+// The same for a shape of shapeWidth by shapeHeight, in the N64's pixels,
+// such as a wide screen's
+SDL_Rect FitShapeToWindow(
+    uint32_t windowWidth,
+    uint32_t windowHeight,
+    uint32_t shapeWidth,
+    uint32_t shapeHeight,
+    ScreenFit fit
+);
+
 // The scale to draw at, at least 1, for a display of these pixels: the
 // least that covers its height, or for SCREEN_FIT_INTEGER the most that
 // fits, which fills a fullscreen window one for one

@@ -355,6 +355,19 @@ static void MoveWord(uint32_t w0, uintptr_t w1) {
 
 // How far inside a clipping plane a point in clip space is, in a measure
 // that changes linearly between points: negative outside
+// How many times as wide as the N64's 4:3 the screen is, which a triangle
+// must pass to be off it. It outlasts the RSP's resets.
+static float f_ScreenWidening = 1.0f;
+
+void SetRspScreenWidening(float widening) {
+    SDL_assert(widening >= 1.0f);
+    f_ScreenWidening = widening;
+}
+
+float RspScreenWidening(void) {
+    return f_ScreenWidening;
+}
+
 static float FindPlaneDistance(const float clip[4], ClipPlane plane) {
     float w = clip[3];
 
@@ -365,12 +378,14 @@ static float FindPlaneDistance(const float clip[4], ClipPlane plane) {
             return w - clip[2];
         case CLIP_PLANE_TOP:
             return (f_Rsp.clipRatios[plane] * w) - clip[1];
+        // The sides move out with a wide screen's, as the game sets a ratio
+        // of 1 to clip the ground at the screen's edges
         case CLIP_PLANE_RIGHT:
-            return (f_Rsp.clipRatios[plane] * w) - clip[0];
+            return (f_Rsp.clipRatios[plane] * f_ScreenWidening * w) - clip[0];
         case CLIP_PLANE_BOTTOM:
             return clip[1] + (f_Rsp.clipRatios[plane] * w);
         case CLIP_PLANE_LEFT:
-            return clip[0] + (f_Rsp.clipRatios[plane] * w);
+            return clip[0] + (f_Rsp.clipRatios[plane] * f_ScreenWidening * w);
         default:
             SDL_assert(!"Unknown clipping plane");
             return 0.0f;
@@ -395,8 +410,8 @@ static uint16_t ClipFlags(const float clip[4]) {
     float w = clip[3];
     int plane;
 
-    flags |= clip[0] < -w ? CLIP_LEFT : 0;
-    flags |= clip[0] > w ? CLIP_RIGHT : 0;
+    flags |= clip[0] < -w * f_ScreenWidening ? CLIP_LEFT : 0;
+    flags |= clip[0] > w * f_ScreenWidening ? CLIP_RIGHT : 0;
     flags |= clip[1] > w ? CLIP_TOP : 0;
     flags |= clip[1] < -w ? CLIP_BOTTOM : 0;
     for (plane = 0; plane < CLIP_PLANE_COUNT; plane++) {

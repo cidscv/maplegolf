@@ -125,7 +125,8 @@ The game keeps its settings in `config.ini` in your data folder, and
 writes the file, with a comment on each setting, when there is none. The
 settings include the ROM to play, the resolution or scale to draw at (by
 default, the display's height, so 1080p, 1440p and 4K displays each draw
-natively), full screen, the present mode
+natively), the screen's shape (4:3 by default, or wider to show more
+of the 3D view to each side), full screen, the present mode
 (`mailbox`, `vsync`, or `immediate`), anti-aliasing (`off`, `2x`, `4x`,
 or `8x` samples a pixel; `4x` by default, and `off` on Android), how the
 screen fits the window (`aspect`, the default, keeps the N64's 4:3 shape;
@@ -145,6 +146,7 @@ Options on the command line take precedence over the file:
 |-----------------------|--------------------------------------------------------------------------------------------------------|
 | `--scale N`           | Draws at N times the N64's 320 by 240 pixels, from 1 to 8.                                             |
 | `--resolution HEIGHT` | Draws HEIGHT pixels high, from 240 to 4320, such as 1080, 1440 or 2160, at the N64's 4:3.              |
+| `--aspect SHAPE`      | Draws the screen 4:3, 16:10, 16:9 or 21:9 wide, or `auto` for the display's shape. A wider screen shows more of the 3D view to each side; menus and the HUD stay 4:3. |
 | `--fullscreen`        | Starts in full screen.                                                                                 |
 | `--config PATH`       | Reads and writes the settings in another file.                                                         |
 | `--save PATH`         | Uses another save file.                                                                                |

@@ -14,6 +14,12 @@ layout(location = 1) in vec2 inTexCoord;
 layout(location = 2) in vec4 inShade;
 layout(location = 3) in uint inMaterial;
 
+// The share of the target's width that the N64's pixels take: x scales
+// about the center, so that a wide screen's margins lie outside them
+layout(set = 1, binding = 0, std140) uniform PassPlacement {
+    vec4 placement;
+};
+
 // The texture coordinates over w, then w's reciprocal
 layout(location = 0) noperspective out vec3 outTexCoord;
 layout(location = 1) noperspective out vec4 outShade;
@@ -23,6 +29,7 @@ void main() {
     float reciprocal = 1.0 / inPosition.w;
 
     gl_Position = vec4(inPosition.xyz * reciprocal, 1.0);
+    gl_Position.x *= placement.x;
     outTexCoord = vec3(inTexCoord * reciprocal, reciprocal);
     outShade = inShade;
     outMaterial = inMaterial;

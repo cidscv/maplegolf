@@ -49,6 +49,10 @@ struct GfxTarget {
     SDL_GPUTexture *resolved;
     uint32_t width; // The N64's pixels; the texture is scaled
     uint32_t height;
+    // The texture's pixels beside the N64's on each side, which a wide
+    // screen's 3D view reaches into, and its whole width
+    uint32_t margin;
+    uint32_t pixelWidth;
     bool isDepth;
     bool needsClear; // A new depth target, whose contents are undefined
 };
@@ -74,18 +78,36 @@ typedef struct FrameConstants {
 // The N64's lines that a target's height scales from: the backend draws
 // its 240 lines in renderHeight of the host's
 #define N64_LINES 240u
+// The size of the N64's screen, whose targets take margins on a wide screen
+#define SCREEN_COLUMNS 320u
+#define SCREEN_ROWS N64_LINES
+// The black border that the game leaves at each side of its 3D view, which
+// a wide screen fills
+#define SCREEN_BORDER_COLUMNS 8u
 
 // Where the write_target shaders put the N64's pixels, as their std140
 // block lays it out
 typedef struct WritePlacement {
     uint32_t firstRow; // The first of the N64's rows written
     uint32_t renderHeight;
-    uint32_t unused[2];
+    uint32_t margin; // The target's pixels left of the N64's
+    uint32_t unused;
 } WritePlacement;
+
+// The vertex shader's uniforms, for the draws of a pass: the share of the
+// target's width that the N64's pixels take, which scales x about the
+// center to leave its margins outside them
+typedef struct PassPlacement {
+    float xScale;
+    float unused[3];
+} PassPlacement;
 
 static struct {
     SDL_GPUDevice *device;
     uint32_t renderHeight; // The host's pixels for the N64's N64_LINES
+    // The width of the targets of the N64's screen, SCREEN_COLUMNS wide, in
+    // the host's pixels: their N64 pixels' and the margins beside them
+    uint32_t screenPixelWidth;
     SDL_GPUSampleCount sampleCount;
     SDL_GPUTextureFormat depthFormat;
     SDL_GPUShader *vertexShader;
@@ -587,6 +609,24 @@ static uint32_t TargetSpan(uint32_t first, uint32_t count) {
     return ToTarget(first + count) - ToTarget(first);
 }
 
+// The target's column at the N64's column x
+static uint32_t TargetX(const GfxTarget *target, uint32_t x) {
+    return target->margin + ToTarget(x);
+}
+
+// The target's column at the N64's column edge x, where an edge at either
+// side of the image, or within its border, reaches the side of its
+// margins: as far as a scissor that spans the screen extends on a wide one
+static uint32_t TargetEdgeX(const GfxTarget *target, uint32_t x) {
+    uint32_t reach = (target->margin != 0) ? SCREEN_BORDER_COLUMNS : 0;
+
+    if (x <= reach) {
+        return 0;
+    }
+
+    return (x + reach >= target->width) ? target->pixelWidth : TargetX(target, x);
+}
+
 void InitGpuBackend(
     SDL_GPUDevice *device,
     uint32_t renderHeight,
@@ -601,6 +641,7 @@ void InitGpuBackend(
     }
 
     f_Gpu.renderHeight = renderHeight;
+    f_Gpu.screenPixelWidth = ToTarget(SCREEN_COLUMNS);
     f_Gpu.depthFormat = ChooseDepthFormat();
     f_Gpu.sampleCount = ChooseSampleCount(sampleCount);
     f_Gpu.vertexShader = CreateGpuShader(
@@ -612,7 +653,7 @@ void InitGpuBackend(
         sizeof(rdp_vert_msl),
         0,
         0,
-        0
+        1
     );
     f_Gpu.fragmentShader = CreateGpuShader(
         device,
@@ -683,6 +724,24 @@ uint32_t GpuBackendTargetPixels(uint32_t n64Pixels) {
     return ToTarget(n64Pixels);
 }
 
+void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight) {
+    uint32_t width = ToTarget(SCREEN_COLUMNS);
+
+    SDL_assert(aspectWidth != 0 && aspectHeight != 0);
+    if ((uint64_t)aspectWidth * SCREEN_ROWS > (uint64_t)aspectHeight * SCREEN_COLUMNS) {
+        // As wide as the aspect makes the render height, with an even
+        // margin on each side
+        width = (uint32_t)(((uint64_t)f_Gpu.renderHeight * aspectWidth) / aspectHeight);
+        width = ToTarget(SCREEN_COLUMNS) + (((width - ToTarget(SCREEN_COLUMNS)) / 2) * 2);
+    }
+
+    f_Gpu.screenPixelWidth = width;
+}
+
+uint32_t GpuTargetPixelWidth(const GfxTarget *target) {
+    return target->pixelWidth;
+}
+
 SDL_GPUSampleCount GpuBackendSampleCount(void) {
     return f_Gpu.sampleCount;
 }
@@ -704,6 +763,12 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
 
     target->width = width;
     target->height = height;
+    target->pixelWidth = ToTarget(width);
+    if (width == SCREEN_COLUMNS) {
+        target->pixelWidth = f_Gpu.screenPixelWidth;
+        target->margin = (target->pixelWidth - ToTarget(width)) / 2;
+    }
+
     target->isDepth = isDepth;
     target->needsClear = isDepth;
     if (isDepth) {
@@ -711,7 +776,7 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
         target->texture = CreateTexture(
             f_Gpu.depthFormat,
             DEPTH_USAGE,
-            ToTarget(width),
+            target->pixelWidth,
             ToTarget(height),
             1,
             f_Gpu.sampleCount
@@ -723,7 +788,7 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
     target->resolved = CreateTexture(
         COLOR_FORMAT,
         SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER,
-        ToTarget(width),
+        target->pixelWidth,
         ToTarget(height),
         1,
         SDL_GPU_SAMPLECOUNT_1
@@ -734,7 +799,7 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
         target->texture = CreateTexture(
             COLOR_FORMAT,
             SDL_GPU_TEXTUREUSAGE_COLOR_TARGET,
-            ToTarget(width),
+            target->pixelWidth,
             ToTarget(height),
             1,
             f_Gpu.sampleCount
@@ -819,13 +884,17 @@ static void SubmitFrame(SDL_GPUCommandBuffer *commands) {
     }
 }
 
-// Copies a rectangle of the N64's pixels between two textures of the same
-// samples a pixel, at the targets' scale
+// Copies a rectangle of the N64's pixels between two targets' textures of
+// the same samples a pixel, at the targets' scale. A copy that spans both
+// images, as wide as each other, at the same columns in each, takes their
+// margins with it.
 static void CopyPixels(
     SDL_GPUCopyPass *copy,
+    const GfxTarget *sourceTarget,
     SDL_GPUTexture *source,
     uint32_t sourceX,
     uint32_t sourceY,
+    const GfxTarget *destinationTarget,
     SDL_GPUTexture *destination,
     uint32_t x,
     uint32_t y,
@@ -842,12 +911,23 @@ static void CopyPixels(
 
     SDL_zero(from);
     from.texture = source;
-    from.x = ToTarget(sourceX);
+    from.x = TargetX(sourceTarget, sourceX);
     from.y = ToTarget(sourceY);
     SDL_zero(to);
     to.texture = destination;
-    to.x = ToTarget(x);
+    to.x = TargetX(destinationTarget, x);
     to.y = ToTarget(y);
+    if (sourceX == x && sourceTarget->margin == destinationTarget->margin &&
+        sourceTarget->pixelWidth == destinationTarget->pixelWidth &&
+        TargetEdgeX(sourceTarget, x) == 0 &&
+        TargetEdgeX(sourceTarget, x + width) == sourceTarget->pixelWidth) {
+        // A copy of the screen's whole width, or all but its border, as the
+        // game copies its saved frame, takes the margins too
+        from.x = 0;
+        to.x = 0;
+        copyWidth = sourceTarget->pixelWidth;
+    }
+
     SDL_CopyGPUTextureToTexture(copy, &from, &to, copyWidth, copyHeight, 1, false);
 }
 
@@ -864,13 +944,27 @@ static void CopyColorPixels(
     uint32_t width,
     uint32_t height
 ) {
-    CopyPixels(copy, source->texture, sourceX, sourceY, destination->texture, x, y, width, height);
+    CopyPixels(
+        copy,
+        source,
+        source->texture,
+        sourceX,
+        sourceY,
+        destination,
+        destination->texture,
+        x,
+        y,
+        width,
+        height
+    );
     if (IsMultisampled(source)) {
         CopyPixels(
             copy,
+            source,
             source->resolved,
             sourceX,
             sourceY,
+            destination,
             destination->resolved,
             x,
             y,
@@ -1013,6 +1107,12 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
     }
 
     if (pass->drawCount != 0) {
+        PassPlacement placement;
+
+        SDL_zero(placement);
+        placement.xScale =
+            (float)ToTarget(pass->target->width) / (float)pass->target->pixelWidth;
+        SDL_PushGPUVertexUniformData(commands, 0, &placement, sizeof(placement));
         SDL_BindGPUVertexBuffers(render, 0, &vertexBinding, 1);
         SDL_BindGPUFragmentSamplers(render, 0, &atlasBinding, 1);
         SDL_BindGPUFragmentStorageBuffers(render, 0, &f_Gpu.materials.buffer, 1);
@@ -1030,9 +1130,10 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
         if (!hasScissor || SDL_memcmp(&draw->scissor, &boundScissor, sizeof(boundScissor)) != 0) {
             SDL_Rect scissor;
 
-            scissor.x = (int)ToTarget((uint32_t)draw->scissor.left);
+            // A scissor at the image's sides reaches into its margins
+            scissor.x = (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.left);
             scissor.y = (int)ToTarget((uint32_t)draw->scissor.top);
-            scissor.w = (int)ToTarget((uint32_t)draw->scissor.right) - scissor.x;
+            scissor.w = (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.right) - scissor.x;
             scissor.h = (int)ToTarget((uint32_t)draw->scissor.bottom) - scissor.y;
             SDL_SetGPUScissor(render, &scissor);
             boundScissor = draw->scissor;
@@ -1091,9 +1192,11 @@ static void CopyPassPixels(
         if (destination->isDepth) {
             CopyPixels(
                 copy,
+                pixels->source,
                 pixels->source->texture,
                 pixels->sourceX,
                 pixels->sourceY,
+                destination,
                 destination->texture,
                 pixels->x,
                 pixels->y,
@@ -1172,9 +1275,11 @@ static SDL_GPUTexture *UseStaging(uint32_t width, uint32_t height) {
 static void BlitTexture(
     SDL_GPUCommandBuffer *commands,
     SDL_GPUTexture *source,
+    uint32_t sourceLeft,
     uint32_t sourceWidth,
     uint32_t sourceHeight,
     SDL_GPUTexture *destination,
+    uint32_t destinationLeft,
     uint32_t destinationTop,
     uint32_t destinationWidth,
     uint32_t destinationHeight,
@@ -1184,9 +1289,11 @@ static void BlitTexture(
 
     SDL_zero(blit);
     blit.source.texture = source;
+    blit.source.x = sourceLeft;
     blit.source.w = sourceWidth;
     blit.source.h = sourceHeight;
     blit.destination.texture = destination;
+    blit.destination.x = destinationLeft;
     blit.destination.y = destinationTop;
     blit.destination.w = destinationWidth;
     blit.destination.h = destinationHeight;
@@ -1252,9 +1359,11 @@ void BackendReadTarget(GfxTarget *target, uint32_t width, uint32_t height, uint3
         BlitTexture(
             commands,
             target->resolved,
+            target->margin,
             ToTarget(width),
             ToTarget(height),
             source,
+            0,
             0,
             width,
             height,
@@ -1265,9 +1374,9 @@ void BackendReadTarget(GfxTarget *target, uint32_t width, uint32_t height, uint3
     DownloadTexture(commands, source, width, height, rgba);
 }
 
-void GpuReadRenderedTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba) {
+void GpuReadRenderedTarget(GfxTarget *target, uint32_t height, uint32_t *rgba) {
     SDL_assert(!target->isDepth);
-    DownloadTexture(AcquireCommandBuffer(), target->resolved, ToTarget(width), ToTarget(height), rgba);
+    DownloadTexture(AcquireCommandBuffer(), target->resolved, target->pixelWidth, ToTarget(height), rgba);
 }
 
 // Draws the staging texture's top rows into a multisampled target, each of
@@ -1293,6 +1402,7 @@ static void DrawStagingIntoTarget(
     SDL_zero(placement);
     placement.firstRow = firstRow;
     placement.renderHeight = f_Gpu.renderHeight;
+    placement.margin = target->margin;
     SDL_PushGPUFragmentUniformData(commands, 0, &placement, sizeof(placement));
     render = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
     if (render == NULL) {
@@ -1300,6 +1410,7 @@ static void DrawStagingIntoTarget(
     }
 
     SDL_zero(viewport);
+    viewport.x = (float)target->margin;
     viewport.y = (float)ToTarget(firstRow);
     viewport.w = (float)ToTarget(width);
     viewport.h = (float)TargetSpan(firstRow, rowCount);
@@ -1365,9 +1476,11 @@ void BackendWriteTarget(
         BlitTexture(
             commands,
             destinationTexture,
+            0,
             width,
             rowCount,
             target->texture,
+            target->margin,
             ToTarget(firstRow),
             ToTarget(width),
             TargetSpan(firstRow, rowCount),

@@ -10,6 +10,12 @@
 
 void InitRsp(void);
 
+// Draws a wide screen: a triangle is off the screen, which the RSP skips,
+// only past widening times w each side, rather than past w, so that the 3D
+// view reaches the margins of a screen widening times as wide as 4:3
+void SetRspScreenWidening(float widening);
+float RspScreenWidening(void);
+
 // Runs the display list to its end and sends what it drew to the GPU
 void RunRspTask(const Gfx *displayList);
 

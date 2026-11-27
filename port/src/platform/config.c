@@ -108,6 +108,8 @@ SDL_COMPILE_TIME_ASSERT(present_size, sizeof(PresentChoice) == sizeof(int));
 static const char *const f_AntialiasingNames[] = {"off", "2x", "4x", "8x", NULL};
 SDL_COMPILE_TIME_ASSERT(antialiasing_size, sizeof(AntialiasingChoice) == sizeof(int));
 static const char *const f_FitNames[] = {"aspect", "integer", "stretch", NULL};
+static const char *const f_AspectNames[] = {"4:3", "16:10", "16:9", "21:9", "auto", NULL};
+SDL_COMPILE_TIME_ASSERT(aspect_size, sizeof(AspectChoice) == sizeof(int));
 SDL_COMPILE_TIME_ASSERT(fit_size, sizeof(FitChoice) == sizeof(int));
 
 #define FIELD(name) offsetof(Config, name)
@@ -175,6 +177,15 @@ static const Setting f_Settings[] = {
         "integer shows it at a whole multiple of 320x240 so that its pixels are\n"
         "even, and stretch fills the whole window",
         f_FitNames},
+    {"video",
+        "aspect",
+        SETTING_CHOICE,
+        FIELD(aspect),
+        0,
+        0,
+        "4:3, 16:10, 16:9, 21:9 or auto: the screen's shape. Wider than the N64's\n"
+        "4:3, the 3D view shows more to each side; auto takes the display's.",
+        f_AspectNames},
     {"window",
         "width",
         SETTING_WINDOW_SIZE,
@@ -268,6 +279,7 @@ void SetDefaultConfig(Config *config) {
     config->present = PRESENT_MAILBOX;
     config->antialiasing = DEFAULT_ANTIALIASING;
     config->fit = FIT_ASPECT;
+    config->aspect = ASPECT_4_3;
     config->pausesWhenUnfocused = true;
     config->volume = CONFIG_VOLUME_MAX;
     SetDefaultPadBindings(&config->bindings);

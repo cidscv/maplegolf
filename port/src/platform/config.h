@@ -49,6 +49,20 @@ typedef enum AntialiasingChoice {
     ANTIALIASING_8X
 } AntialiasingChoice;
 
+// The screen's shape: the N64's 4:3, or wider, with the 3D view reaching
+// further to each side
+typedef enum AspectChoice {
+    ASPECT_4_3,
+    ASPECT_16_10,
+    ASPECT_16_9,
+    ASPECT_21_9,
+    ASPECT_AUTO // The display's, from 4:3 to ASPECT_WIDEST
+} AspectChoice;
+
+// The widest screen, past which the RSP's clipping would show
+#define ASPECT_WIDEST_WIDTH 5
+#define ASPECT_WIDEST_HEIGHT 2
+
 // How the N64's screen fills the window
 typedef enum FitChoice {
     FIT_ASPECT, // As large as fits at its 4:3 shape
@@ -66,6 +80,7 @@ typedef struct Config {
     PresentChoice present;
     AntialiasingChoice antialiasing;
     FitChoice fit;
+    AspectChoice aspect;
     int windowWidth; // 0 for the default, or within the limits above
     int windowHeight;
     bool hasWindowPosition; // Whether windowX and windowY place it

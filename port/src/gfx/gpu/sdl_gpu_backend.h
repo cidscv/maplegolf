@@ -74,10 +74,19 @@ uint32_t GpuBackendTargetPixels(uint32_t n64Pixels);
 // The samples a pixel that the backend chose to draw with
 SDL_GPUSampleCount GpuBackendSampleCount(void);
 
-// Reads the color target of width by height of the N64's pixels as the
-// backend drew it, GpuBackendTargetPixels of each, waiting for the GPU, as
-// RGBA8 with red in the lowest byte
-void GpuReadRenderedTarget(GfxTarget *target, uint32_t width, uint32_t height, uint32_t *rgba);
+// Draws the targets of the N64's 320 by 240 screen as wide as the aspect,
+// aspectWidth to aspectHeight, when that's wider than 4:3, with margins on
+// each side that its 3D view reaches into. Applies to targets created
+// after it; 4:3 until then.
+void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight);
+
+// The target's whole width in the host's pixels, margins and all
+uint32_t GpuTargetPixelWidth(const GfxTarget *target);
+
+// Reads the color target, height of the N64's rows, as the backend drew it:
+// GpuTargetPixelWidth by GpuBackendTargetPixels(height) pixels, margins and
+// all, waiting for the GPU, as RGBA8 with red in the lowest byte
+void GpuReadRenderedTarget(GfxTarget *target, uint32_t height, uint32_t *rgba);
 
 // The texture that holds a color target, scaled
 SDL_GPUTexture *GpuTargetTexture(const GfxTarget *target);

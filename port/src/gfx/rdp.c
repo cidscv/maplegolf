@@ -19,6 +19,7 @@
 #include "gfx_backend.h"
 #include "port/os_host.h"
 #include "rcp.h"
+#include "rsp.h"
 #include "texture_cache.h"
 #include "tmem.h"
 
@@ -1429,6 +1430,18 @@ static void FillDepthImage(const Rectangle *rectangle) {
     }
 }
 
+// On a wide screen, a fill across the whole image reaches as far again to
+// each side, so that it fills the margins beside the N64's pixels too, as
+// far as the scissor lets it
+static void ReachIntoMargins(Rectangle *rectangle) {
+    const float width = (float)f_Rdp.colorImageWidth;
+
+    if (RspScreenWidening() > 1.0f && rectangle->left <= 0.0f && rectangle->right >= width) {
+        rectangle->left = -width;
+        rectangle->right = 2.0f * width;
+    }
+}
+
 static void DrawRdpFillRectangle(uint32_t w0, uint32_t w1) {
     Rectangle rectangle;
 
@@ -1445,9 +1458,11 @@ static void DrawRdpFillRectangle(uint32_t w0, uint32_t w1) {
             NoteDepthClear(f_Rdp.colorImageAddress, DecodeDepthImageValue(f_Rdp.fillColor));
         }
 
+        ReachIntoMargins(&rectangle);
         StoreRectangle(&rectangle, 0, MATERIAL_KIND_FILL, FillColorForImage());
     }
     else {
+        ReachIntoMargins(&rectangle);
         StoreRectangle(&rectangle, 0, MATERIAL_KIND_COMBINED, 0);
     }
 }
@@ -1566,6 +1581,33 @@ static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s
     return true;
 }
 
+// The columns that the game leaves black at each side of its 3D view
+#define SCREEN_BORDER_COLUMNS 8.0f
+
+// On a wide screen, a texture rectangle across the screen, from within its
+// border at each side, whose texture repeats across, as the distant
+// scenery's strips do, reaches as far again to each side: its texture goes
+// on repeating into the margins, as far as the scissor lets it
+static void ReachWrappedTextureIntoMargins(
+    Rectangle *rectangle,
+    int tileIndex,
+    float *s,
+    float sStep
+) {
+    const RdpTile *tile = &f_Rdp.tmem.tiles[tileIndex];
+    const float width = (float)f_Rdp.colorImageWidth;
+
+    if (RspScreenWidening() <= 1.0f || tile->s.maskBits == 0 || tile->s.isClamped ||
+        rectangle->left > SCREEN_BORDER_COLUMNS ||
+        rectangle->right < width - SCREEN_BORDER_COLUMNS - 1.0f) {
+        return;
+    }
+
+    *s -= sStep * (rectangle->left + width);
+    rectangle->left = -width;
+    rectangle->right = 2.0f * width;
+}
+
 void DrawRdpTextureRectangle(
     uint32_t w0,
     uint32_t w1,
@@ -1595,6 +1637,10 @@ void DrawRdpTextureRectangle(
         // Copying steps four texels at a time
         sStep /= 4.0f;
         kind = MATERIAL_KIND_COPY;
+    }
+
+    if (!isFlipped) {
+        ReachWrappedTextureIntoMargins(&rectangle, tileIndex, &s, sStep);
     }
 
     width = rectangle.right - rectangle.left;

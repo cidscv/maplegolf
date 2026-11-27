@@ -32,6 +32,14 @@ static f32 f_CpuViewportWidthRatio;
 static f32 f_CpuViewportHeightRatio;
 static u8 f_UnusedBufferAfterViewportRatio[0x80] UNUSED;
 
+#ifdef TARGET_PC
+f32 g_ScreenWidening = 1.0f;
+// How far from the center a sphere's edge can lie on the screen and show
+#    define VisibleHalfWidth() ((f32)f_CpuViewportCenterX * g_ScreenWidening)
+#else
+#    define VisibleHalfWidth() f_CpuViewportCenterX
+#endif
+
 void SetCpuProjection(Mtx *projection, Mtx *viewing, Vp *viewport) {
     f32 reciprocal;
 
@@ -161,14 +169,14 @@ s32 GetSphereVisibility(f32 x, f32 y, f32 z, f32 radius) {
     if (viewX > 0.0f) {
         viewX -= radius;
         screenEdge = f_CpuScreenScaleX * viewX * perspective;
-        if (screenEdge > f_CpuViewportCenterX) {
+        if (screenEdge > VisibleHalfWidth()) {
             return SPHERE_PAST_SIDE;
         }
     }
     else {
         viewX += radius;
         screenEdge = f_CpuScreenScaleX * viewX * perspective;
-        if (screenEdge < -f_CpuViewportCenterX) {
+        if (screenEdge < -VisibleHalfWidth()) {
             return SPHERE_PAST_SIDE;
         }
     }

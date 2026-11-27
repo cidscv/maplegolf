@@ -8,6 +8,8 @@
 
 #include <stdbool.h>
 
+#include "config.h"
+
 typedef struct Options {
     const char *romPath;
     const char *savePath;
@@ -18,6 +20,8 @@ typedef struct Options {
     const char *recordingPath;
     int renderScale; // 0 to choose from the display
     int renderHeight; // In pixels, or 0 to take renderScale's
+    bool hasAspect; // Whether aspect was given, over the setting's
+    AspectChoice aspect;
     long frameLimit; // Retraces to run, or 0 for no limit
     long gameFrameLimit; // The game's frames to run, or 0 for no limit
     bool isFullscreen;

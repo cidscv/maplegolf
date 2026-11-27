@@ -4,7 +4,7 @@
  * sixtieth of a second it reads the controllers, raises the video retrace
  * that drives the game, and shows the frame buffer that the retrace chose.
  *
- *     mariogolf64 [--scale N] [--resolution HEIGHT] [--fullscreen] [--save PATH] [--config PATH]
+ *     mariogolf64 [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--fullscreen] [--save PATH] [--config PATH]
  *                 [--gpu-debug] [--headless] [--frames N] [--game-frames N]
  *                 [--screenshot PATH]
  *                 [--input-script PATH] [--record PATH] [--version] [ROM]
@@ -52,6 +52,7 @@
 #include "save_memory.h"
 #include "sdl_gpu_backend.h"
 #include "stall_watch.h"
+#include "camera/view_projection.h"
 #include "system/rom_arrays.h"
 #include "version.h"
 #include "window_place.h"
@@ -124,6 +125,10 @@ static void LoadSettings(Options *options) {
 
     if (options->romPath == NULL && f_Config.romPath[0] != '\0') {
         options->romPath = f_Config.romPath;
+    }
+
+    if (!options->hasAspect) {
+        options->aspect = f_Config.aspect;
     }
 
     // A size on the command line, either way, takes precedence over both of
@@ -310,6 +315,38 @@ static int ChooseRenderHeight(ScreenFit fit) {
     return height;
 }
 
+// The screen's shape that the player chose, as a width to a height, from
+// the N64's 4:3 to the widest that the RSP's clipping allows: for auto,
+// the display's
+static void ChooseScreenAspect(AspectChoice choice, uint32_t *width, uint32_t *height) {
+    static const uint32_t shapes[][2] = {{4, 3}, {16, 10}, {16, 9}, {21, 9}};
+    const SDL_DisplayMode *mode;
+
+    *width = 4;
+    *height = 3;
+    if (choice != ASPECT_AUTO) {
+        *width = shapes[choice][0];
+        *height = shapes[choice][1];
+        return;
+    }
+
+    mode = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+    if (mode == NULL || mode->w <= 0 || mode->h <= 0) {
+        return;
+    }
+
+    *width = (uint32_t)mode->w;
+    *height = (uint32_t)mode->h;
+    if ((uint64_t)*width * 3 < (uint64_t)*height * 4) {
+        *width = 4;
+        *height = 3;
+    }
+    else if ((uint64_t)*width * ASPECT_WIDEST_HEIGHT > (uint64_t)*height * ASPECT_WIDEST_WIDTH) {
+        *width = ASPECT_WIDEST_WIDTH;
+        *height = ASPECT_WIDEST_HEIGHT;
+    }
+}
+
 // The height that the renderer draws at: the one that the player chose,
 // either as a height or as a multiple of the N64's, or else the display's
 static uint32_t RenderHeightOf(const Options *options, ScreenFit fit) {
@@ -446,6 +483,8 @@ static SDL_GPUSampleCount SampleCountOf(AntialiasingChoice choice) {
 
 static bool OpenWindow(const Options *options) {
     uint32_t renderHeight;
+    uint32_t aspectWidth;
+    uint32_t aspectHeight;
 
     f_Device = CreateGpuDevice(options->isGpuDebug);
     if (f_Device == NULL) {
@@ -473,6 +512,10 @@ static bool OpenWindow(const Options *options) {
 
     renderHeight = RenderHeightOf(options, ScreenFitOf(f_Config.fit));
     InitGpuBackend(f_Device, renderHeight, SampleCountOf(f_Config.antialiasing));
+    ChooseScreenAspect(options->aspect, &aspectWidth, &aspectHeight);
+    SetGpuBackendScreenAspect(aspectWidth, aspectHeight);
+    g_ScreenWidening = SDL_max(1.0f, ((float)aspectWidth * 3.0f) / ((float)aspectHeight * 4.0f));
+    SetRspScreenWidening(g_ScreenWidening);
     // SDL_GPUSampleCount counts up from one sample in powers of two
     SDL_Log(
         "Drawing with %s at %ux%u, %d sample(s) a pixel",

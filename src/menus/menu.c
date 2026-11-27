@@ -1845,9 +1845,16 @@ Outcome SaveOrContinueGame(s32 slotIndex, Boolean isContinuing) {
 }
 
 void RecordDisplayListLength(u32 commandCount) {
+#ifdef TARGET_PC
+    // The N64's measure of its display list's room means nothing to the
+    // port, whose lists grow with a wide screen's view: the save keeps the
+    // same whatever the screen, so that saves stay alike across machines
+    (void)commandCount;
+#else
     if (f_SaveData.longestDisplayListLength < commandCount) {
         f_SaveData.longestDisplayListLength = commandCount;
     }
+#endif
 }
 
 // Puts a Speed Golf round's time on its course's best times, if it is fast

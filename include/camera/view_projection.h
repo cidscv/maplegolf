@@ -47,6 +47,13 @@ enum SphereVisibility {
 };
 
 s32 GetSphereVisibility(f32 x, f32 y, f32 z, f32 radius);
+
+#ifdef TARGET_PC
+// How many times as wide as the N64's 4:3 the port's screen is, so that
+// GetSphereVisibility sees as far to each side as its 3D view reaches. It
+// decides only what to draw, never what the game does.
+extern f32 g_ScreenWidening;
+#endif
 s32 GetViewDepth(f32 x, f32 y, f32 z);
 s32 ProjectPoint(f32 x, f32 y, f32 z, ScreenPoint *point);
 s32 ProjectPointToScreen(f32 x, f32 y, f32 z, ScreenPoint *point);
