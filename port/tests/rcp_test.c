@@ -844,6 +844,22 @@ static void TestPrimitiveDepthMatchesVertexDepth(void) {
     ExpectVertexDepths(3, vertexDepth);
 }
 
+// The primitive's farthest depth, 0x7FFF, lies past G_MAXZ * 32, where
+// the course select puts its icons. The GPU would clip a primitive past its
+// far plane, so it stays at the far plane.
+static void TestFarthestPrimitiveDepthStaysInRange(void) {
+    Gfx *gfx = BeginList(f_DisplayList);
+
+    ResetCapture();
+    gDPSetCycleType(gfx++, G_CYC_1CYCLE);
+    gDPSetCombineMode(gfx++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+    gfx = SourceDepth(gfx, G_ZS_PRIM);
+    gDPSetPrimDepth(gfx++, 0x7FFF, 0);
+    gSPTextureRectangle(gfx++, 0, 0, 8 << 2, 8 << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+    RunList(gfx);
+    ExpectVertexDepths(6, 1.0);
+}
+
 // Fills the other image in the fill cycle, as a color image, from left,
 // top to right, bottom in pixels, within a scissor scissorRight wide, with
 // the depth image elsewhere; then draws a triangle that tests depth against
@@ -2612,6 +2628,7 @@ int main(void) {
     TestDepthSources();
     TestTrianglesWithoutDepthTakePrimitives();
     TestPrimitiveDepthMatchesVertexDepth();
+    TestFarthestPrimitiveDepthStaysInRange();
     TestColorFillClearsLaterDepth();
     TestDepthClearNotesHoldFour();
     TestDepthClearOutlastsColorFill();

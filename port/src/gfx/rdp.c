@@ -1114,8 +1114,14 @@ static GfxVertex *BeginPrimitive(
     return AddFrameVertices(&f_Frame, vertexCount, PipelineKey(usesDepth, kind), &scissor);
 }
 
+// The primitive's depth on the renderer's scale. Depths past G_MAXZ's, up
+// to 0x7FFF, which the course select gives its icons, are as far as the
+// depth image holds, so they stay at DEPTH_FAR rather than lie past the far
+// plane, where the GPU would clip every primitive that has them.
 static float PrimitiveDepth(void) {
-    return (float)(f_Rdp.primitiveDepth & PRIMITIVE_DEPTH_MASK) / PRIMITIVE_DEPTH_FAR;
+    float depth = (float)(f_Rdp.primitiveDepth & PRIMITIVE_DEPTH_MASK) / PRIMITIVE_DEPTH_FAR;
+
+    return SDL_min(depth, DEPTH_FAR);
 }
 
 static uint32_t PackShade(const uint8_t color[4]) {

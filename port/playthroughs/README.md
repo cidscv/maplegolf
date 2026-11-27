@@ -107,6 +107,7 @@ CRC-32 1F93B89D. Session 11 starts from another, with CRC-32 7B17B522.
 | `14-yoshis-island.txt`     | The same on Yoshi's Island with Luigi.                                                                                                     |
 | `15-boo-valley.txt`        | The same on Boo Valley with Harry.                                                                                                         |
 | `16-marios-star.txt`       | The same on Mario's Star with Peach, in debug mode to open the course, then the staff roll that follows.                                   |
+| `22-baseline.txt`          | From no save: the opening, the menus, the course select, and the first holes of Toad Highlands. Ends at frame 3860. A replay must make a save equal to `22-baseline-end.sra`, kept beside it outside git. |
 
 Sessions 09 and 10 are long, but they are the only way to reach the
 screens for unlocks and course points. The recorder records only the first

@@ -79,6 +79,14 @@ Recorded in `10-toad-tournament.txt`.
 | 10-1 | Froze briefly at the scorecard between hole 9 and hole 10                  | open; not seen in replays, headless or windowed, with the save and a recording on the SSD: the save there (frame 12451) takes about 3 ms, as at 11 other holes, and no game frame waits more than 3 retraces, nor any retrace more than 12 ms on the RTX 4070; play in a window now logs each stall with its game frame (see `port/README.md`) |
 | 10-2 | A blue background appears around the spinning Toad trophy                  | fixed in a24b5bdf |
 
+## Session 22: baseline
+
+Recorded in `22-baseline.txt`.
+
+| ID   | Note                                                                       | Status |
+|------|----------------------------------------------------------------------------|--------|
+| 22-1 | On course select, the course island is invisible: only the water and the UI show | fixed; the game draws the icons at the primitive's depth 0x7FFF, past G_MAXZ * 32, which the port put just past the GPU's far plane, so the GPU clipped them |
+
 ## Found by replays and comparisons
 
 Not noted while playing, but seen in the port's own runs.
