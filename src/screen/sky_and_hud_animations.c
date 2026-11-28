@@ -3401,6 +3401,120 @@ void HandleFrameBufferSwap(void *frameBuffer UNUSED) {
 #define RM_FORCED_PASS2 GBL_c2(G_BL_CLR_IN, G_BL_0, G_BL_CLR_IN, G_BL_1)
 #define FADE_COUNT_PERIOD 8
 
+#ifdef TARGET_PC
+// The screen that a HUD animation breaks apart, as the GPU captured it: a
+// render target at the renderer's resolution, with a wide screen's
+// margins, which the animations draw from instead of the CPU's copy in
+// f_CapturedFrame, which holds only the N64's pixels
+static u16 f_PcCapturedScreen[SCREEN_WIDTH * SCREEN_HEIGHT] RCP_ALIGNED;
+// Rows of the screen that a load of all its columns fits in TMEM
+#    define CAPTURE_STRIP_HEIGHT 6
+
+// Loads the captured screen's columns left to right, inclusive, and rows
+// top to bottom, inclusive, for texture coordinates that are the screen's
+#    define LoadCapturedScreen(gfx, left, top, right, bottom) \
+        gDPLoadTextureTile( \
+            (gfx)++, \
+            TextureAddress(f_PcCapturedScreen), \
+            G_IM_FMT_RGBA, \
+            G_IM_SIZ_16b, \
+            SCREEN_WIDTH, \
+            SCREEN_HEIGHT, \
+            (left), \
+            (top), \
+            (right), \
+            (bottom), \
+            0, \
+            G_TX_NOMIRROR | G_TX_CLAMP, \
+            G_TX_NOMIRROR | G_TX_CLAMP, \
+            G_TX_NOMASK, \
+            G_TX_NOMASK, \
+            G_TX_NOLOD, \
+            G_TX_NOLOD \
+        )
+
+// Copies the last frame shown to f_PcCapturedScreen on the GPU, margins
+// and all. The CPU's copy reads the frame buffer before the GPU draws this
+// frame into it, so it holds an earlier frame, not this one's new screen;
+// the GPU's copy runs within this frame, so it reads the last one instead.
+static void CaptureScreenOnGpu(void) {
+    Gfx *gfx = g_DisplayListHead;
+    s32 top;
+
+    if (f_LastFrameBuffer == NULL) {
+        return;
+    }
+
+    gDPPipeSync(gfx++);
+    gDPSetCycleType(gfx++, G_CYC_1CYCLE);
+    gDPSetRenderMode(gfx++, G_RM_OPA_SURF, G_RM_OPA_SURF2);
+    gDPSetCombineMode(gfx++, G_CC_DECALRGB, G_CC_DECALRGB);
+    gDPSetAlphaCompare(gfx++, G_AC_NONE);
+    gDPSetTextureLUT(gfx++, G_TT_NONE);
+    gDPSetTexturePersp(gfx++, G_TP_NONE);
+    gDPSetTextureFilter(gfx++, G_TF_POINT);
+    gDPSetColorImage(
+        gfx++,
+        G_IM_FMT_RGBA,
+        G_IM_SIZ_16b,
+        SCREEN_WIDTH,
+        RenderTargetAddress(PhysicalAddress(f_PcCapturedScreen))
+    );
+    gDPSetScissor(gfx++, G_SC_NON_INTERLACE, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+    for (top = 0; top < SCREEN_HEIGHT; top += CAPTURE_STRIP_HEIGHT) {
+        gDPLoadTextureTile(
+            gfx++,
+            TextureAddress(f_LastFrameBuffer),
+            G_IM_FMT_RGBA,
+            G_IM_SIZ_16b,
+            SCREEN_WIDTH,
+            SCREEN_HEIGHT,
+            0,
+            top,
+            SCREEN_WIDTH - 1,
+            top + CAPTURE_STRIP_HEIGHT - 1,
+            0,
+            G_TX_NOMIRROR | G_TX_CLAMP,
+            G_TX_NOMIRROR | G_TX_CLAMP,
+            G_TX_NOMASK,
+            G_TX_NOMASK,
+            G_TX_NOLOD,
+            G_TX_NOLOD
+        );
+        gSPTextureRectangle(
+            gfx++,
+            QuarterPixels(0),
+            QuarterPixels(top),
+            QuarterPixels(SCREEN_WIDTH),
+            QuarterPixels(top + CAPTURE_STRIP_HEIGHT),
+            G_TX_RENDERTILE,
+            TexelCoordinate(0),
+            TexelCoordinate(top),
+            TEXEL_STEP_ONE,
+            TEXEL_STEP_ONE
+        );
+    }
+
+    gDPPipeSync(gfx++);
+    gDPSetColorImage(
+        gfx++,
+        G_IM_FMT_RGBA,
+        G_IM_SIZ_16b,
+        SCREEN_WIDTH,
+        RenderTargetAddress(osVirtualToPhysical(nuGfxCfb_ptr))
+    );
+    gDPSetScissor(
+        gfx++,
+        G_SC_NON_INTERLACE,
+        g_HudScissor.left,
+        g_HudScissor.top,
+        g_HudScissor.right,
+        g_HudScissor.bottom
+    );
+    g_DisplayListHead = gfx;
+}
+#endif
+
 #define LoadFadeFrameStrip(gfx, texels, height, isTileSet) \
     { \
         if (!(isTileSet)) { \
@@ -3574,6 +3688,50 @@ void DrawFadeAnimation(Gfx **displayListHead) {
                     s32 height = StripHeight(i);
                     s32 framesLeft;
 
+#ifdef TARGET_PC
+                    {
+                        // Each half takes its side's margin with it: drawn
+                        // shift to the right, where no coordinate is
+                        // negative, and moved back, into the margins
+                        s32 top = i * BACKDROP_STRIP_STEP + BACKDROP_BORDER;
+                        s32 shift = WideScreenMargin() + BACKDROP_BORDER;
+
+                        framesLeft = f_HudAnimationFramesLeft;
+                        s32 leftTexel =
+                            (SCREEN_WIDTH / 2) + BACKDROP_BORDER - framesLeft - WideScreenMargin();
+
+                        LoadCapturedScreen(gfx, BACKDROP_BORDER, top, BACKDROP_RIGHT, top + height - 1);
+                        gDPPipeSync(gfx++);
+                        gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(-shift));
+                        gSPTextureRectangle(
+                            gfx++,
+                            QuarterPixels(BACKDROP_BORDER - WideScreenMargin() + shift),
+                            QuarterPixels(top),
+                            QuarterPixels(framesLeft + shift),
+                            QuarterPixels(top + height),
+                            G_TX_RENDERTILE,
+                            leftTexel * (1 << 5),
+                            TexelCoordinate(top),
+                            TEXEL_STEP_ONE,
+                            TEXEL_STEP_ONE
+                        );
+                        gSPTextureRectangle(
+                            gfx++,
+                            QuarterPixels(SCREEN_WIDTH - framesLeft + shift),
+                            QuarterPixels(top),
+                            QuarterPixels(BACKDROP_RIGHT + 1 + WideScreenMargin() + shift),
+                            QuarterPixels(top + height),
+                            G_TX_RENDERTILE,
+                            TexelCoordinate(SCREEN_WIDTH / 2),
+                            TexelCoordinate(top),
+                            TEXEL_STEP_ONE,
+                            TEXEL_STEP_ONE
+                        );
+                        gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(0));
+                        strip++;
+                        continue;
+                    }
+#endif
                     LoadFadeFrameStrip(
                         gfx,
                         &frame[strip * BACKDROP_STRIP_STEP * FADE_FRAME_WIDTH],
@@ -3618,6 +3776,31 @@ void DrawFadeAnimation(Gfx **displayListHead) {
 
         gDPSetCombineMode(gfx++, G_CC_MODULATEI_PRIM, G_CC_MODULATEI_PRIM);
         gDPPipeSync(gfx++);
+#ifdef TARGET_PC
+        // The GPU's capture isn't inverted, as the CPU's copy is: the
+        // combiner inverts it instead
+        if (f_HudAnimation == HUD_ANIMATION_NEGATIVE) {
+            gDPSetCombineLERP(
+                gfx++,
+                1,
+                TEXEL0,
+                PRIMITIVE,
+                0,
+                0,
+                0,
+                0,
+                PRIMITIVE,
+                1,
+                TEXEL0,
+                PRIMITIVE,
+                0,
+                0,
+                0,
+                0,
+                PRIMITIVE
+            );
+        }
+#endif
         strip = 0;
         for (i = BACKDROP_BORDER; i < SCREEN_HEIGHT - BACKDROP_BORDER; i += BACKDROP_STRIP_STEP) {
             // Written with | for the reason StripHeight is
@@ -3626,6 +3809,22 @@ void DrawFadeAnimation(Gfx **displayListHead) {
                         (BACKDROP_STRIP_HEIGHT - BACKDROP_LAST_STRIP_HEIGHT) :
                         0);
 
+#ifdef TARGET_PC
+            // The GPU's capture, in the screen's coordinates
+            LoadCapturedScreen(gfx, BACKDROP_BORDER, i, BACKDROP_RIGHT, i + height - 1);
+            gSPTextureRectangle(
+                gfx++,
+                QuarterPixels(BACKDROP_BORDER),
+                QuarterPixels(i),
+                QuarterPixels(BACKDROP_RIGHT + 1),
+                QuarterPixels(i + height),
+                G_TX_RENDERTILE,
+                TexelCoordinate(BACKDROP_BORDER),
+                TexelCoordinate(i),
+                TEXEL_STEP_ONE,
+                TEXEL_STEP_ONE
+            );
+#else
             LoadFadeFrameStrip(
                 gfx,
                 &frame[strip * BACKDROP_STRIP_STEP * FADE_FRAME_WIDTH],
@@ -3644,6 +3843,7 @@ void DrawFadeAnimation(Gfx **displayListHead) {
                 TEXEL_STEP_ONE,
                 TEXEL_STEP_ONE
             );
+#endif
             strip++;
         }
 
@@ -4280,6 +4480,38 @@ void DrawTileAnimation(void) {
 #define TileLowerRight(row, column) GridVertex(row, (column) + TILE_GRID_COLUMN_COUNT + 1)
 static Mtx f_TurnAwayMatrices[MATRIX_BUFFER_COUNT];
 
+#ifdef TARGET_PC
+// Loads the captured screen's tile in the frame's grid of tiles, for
+// texture coordinates that count from the tile's upper left
+#    define LoadCapturedTile(row, column) \
+        { \
+            s32 tileLeft = FRAME_MARGIN_WORDS * 2 + ((column) * FRAME_TILE_WIDTH); \
+            s32 tileTop = FRAME_MARGIN_ROWS + ((row) * FRAME_TILE_ROWS); \
+\
+            LoadCapturedScreen( \
+                g_DisplayListHead, \
+                tileLeft, \
+                tileTop, \
+                tileLeft + FRAME_TILE_WIDTH - 1, \
+                tileTop + FRAME_TILE_ROWS - 1 \
+            ); \
+            gDPSetTileSize( \
+                g_DisplayListHead++, \
+                G_TX_RENDERTILE, \
+                0, \
+                0, \
+                QuarterPixels(FRAME_TILE_WIDTH - 1), \
+                QuarterPixels(FRAME_TILE_ROWS - 1) \
+            ); \
+        }
+// On a wide screen, the grid's first and last columns reach as far again
+// as the margins, and their texture coordinates with them
+#    define TileExtraWidth(column) \
+        (((column) == FRAME_TILE_COLUMN_COUNT - 1) ? WideScreenMargin() : 0)
+#    define TileLeftCoordinate(column) \
+        ((u16)(((column) == 0) ? -WideScreenMargin() * (1 << 5) : 0))
+#endif
+
 void DrawTurnAwayAnimation(void);
 
 // Draws HUD_ANIMATION_TURN_AWAY
@@ -4337,6 +4569,9 @@ void DrawTurnAwayAnimation(void) {
         gDPPipeSync(g_DisplayListHead++);
         for (row = 0; row != TURN_AWAY_UPPER_ROW_COUNT; row++) {
             for (column = 0; column != FRAME_TILE_COLUMN_COUNT; column++) {
+#ifdef TARGET_PC
+                LoadCapturedTile(row, column);
+#else
                 gDPLoadTextureBlock(
                     g_DisplayListHead++,
                     TextureAddress(&f_CapturedFrame[wordIndex]),
@@ -4352,6 +4587,7 @@ void DrawTurnAwayAnimation(void) {
                     G_TX_NOLOD,
                     G_TX_NOLOD
                 );
+#endif
                 wordIndex += FRAME_TILE_WORD_COUNT;
                 if (column == FRAME_TILE_COLUMN_COUNT - 1) {
                     width = LAST_TILE_TEXEL_WIDTH;
@@ -4360,6 +4596,22 @@ void DrawTurnAwayAnimation(void) {
                     width = FRAME_TILE_WIDTH;
                 }
 
+#ifdef TARGET_PC
+                // The outer columns reach the margins, their texels too
+                width += TileExtraWidth(column);
+                gSPModifyVertex(
+                    g_DisplayListHead++,
+                    TileUpperLeft(row, column),
+                    G_MWO_POINT_ST,
+                    TextureCoordinateWord(TileLeftCoordinate(column), 0)
+                );
+                gSPModifyVertex(
+                    g_DisplayListHead++,
+                    TileLowerLeft(row, column),
+                    G_MWO_POINT_ST,
+                    TextureCoordinateWord(TileLeftCoordinate(column), TexelCoordinate(FRAME_TILE_ROWS))
+                );
+#else
                 gSPModifyVertex(g_DisplayListHead++, TileUpperLeft(row, column), G_MWO_POINT_ST, 0);
                 gSPModifyVertex(
                     g_DisplayListHead++,
@@ -4367,6 +4619,7 @@ void DrawTurnAwayAnimation(void) {
                     G_MWO_POINT_ST,
                     TexelCoordinate(FRAME_TILE_ROWS)
                 );
+#endif
                 gSPModifyVertex(
                     g_DisplayListHead++,
                     TileLowerRight(row, column),
@@ -4426,6 +4679,9 @@ void DrawTurnAwayAnimation(void) {
         );
         for (row = 0; row != TURN_AWAY_LOWER_ROW_COUNT; row++) {
             for (column = 0; column != FRAME_TILE_COLUMN_COUNT; column++) {
+#ifdef TARGET_PC
+                LoadCapturedTile(row + TURN_AWAY_UPPER_ROW_COUNT, column);
+#else
                 gDPLoadTextureBlock(
                     g_DisplayListHead++,
                     TextureAddress(&f_CapturedFrame[wordIndex]),
@@ -4441,6 +4697,7 @@ void DrawTurnAwayAnimation(void) {
                     G_TX_NOLOD,
                     G_TX_NOLOD
                 );
+#endif
                 wordIndex += FRAME_TILE_WORD_COUNT;
                 if (column == FRAME_TILE_COLUMN_COUNT - 1) {
                     width = LAST_TILE_TEXEL_WIDTH;
@@ -4450,6 +4707,24 @@ void DrawTurnAwayAnimation(void) {
                 }
 
                 gDPPipeSync(g_DisplayListHead++);
+#ifdef TARGET_PC
+                width += TileExtraWidth(column);
+                gSPModifyVertex(
+                    g_DisplayListHead++,
+                    TileUpperLeft(row, column),
+                    G_MWO_POINT_ST,
+                    TextureCoordinateWord(TileLeftCoordinate(column), 0)
+                );
+                gSPModifyVertex(
+                    g_DisplayListHead++,
+                    TileLowerLeft(row, column),
+                    G_MWO_POINT_ST,
+                    TextureCoordinateWord(
+                        TileLeftCoordinate(column),
+                        TexelCoordinate(FRAME_TILE_ROWS) - LOWER_TILE_TEXTURE_COORDINATE_INSET
+                    )
+                );
+#else
                 gSPModifyVertex(g_DisplayListHead++, TileUpperLeft(row, column), G_MWO_POINT_ST, 0);
                 gSPModifyVertex(
                     g_DisplayListHead++,
@@ -4457,6 +4732,7 @@ void DrawTurnAwayAnimation(void) {
                     G_MWO_POINT_ST,
                     TexelCoordinate(FRAME_TILE_ROWS) - LOWER_TILE_TEXTURE_COORDINATE_INSET
                 );
+#endif
                 gSPModifyVertex(
                     g_DisplayListHead++,
                     TileLowerRight(row, column),
@@ -4518,6 +4794,7 @@ void CaptureHudAnimationFrame(void) {
 #ifdef TARGET_PC
     // A native build's RDP leaves the frame on the GPU until it is read
     osPcSyncRdpWrites(frame, SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(u16));
+    CaptureScreenOnGpu();
 #endif
     f_IsFrameCapturePending = FALSE;
     if (f_HudAnimation == HUD_ANIMATION_TURN_AWAY || f_HudAnimation == HUD_ANIMATION_TILES) {
@@ -4563,6 +4840,22 @@ void CaptureHudAnimationFrame(void) {
                 nextVertex->v.ob[AXIS_Z] = 0;
             }
         }
+
+#ifdef TARGET_PC
+        // On a wide screen, the turning frame's outer columns reach the
+        // margins, which its texture coordinates take in too
+        if (f_HudAnimation == HUD_ANIMATION_TURN_AWAY) {
+            for (tileRow = 0; tileRow != TILE_GRID_ROW_COUNT; tileRow++) {
+                s32 first = tileRow * TILE_GRID_COLUMN_COUNT;
+                s32 last = first + TILE_GRID_COLUMN_COUNT - 1;
+
+                f_TileGridVertices[0][first].v.ob[AXIS_X] -= WideScreenMargin();
+                f_TileGridVertices[1][first].v.ob[AXIS_X] -= WideScreenMargin();
+                f_TileGridVertices[0][last].v.ob[AXIS_X] += WideScreenMargin();
+                f_TileGridVertices[1][last].v.ob[AXIS_X] += WideScreenMargin();
+            }
+        }
+#endif
     }
     else if (f_HudAnimation == HUD_ANIMATION_FADE_OUT ||
         f_HudAnimation == HUD_ANIMATION_FAST_FADE_OUT ||

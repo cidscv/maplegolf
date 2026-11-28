@@ -111,8 +111,10 @@ Recorded in `24-widescreen-holes.txt`, at 16:9.
 | 24-1 | The title screen's sides are white the first time it shows                 | fixed; the title covers only the N64's screen, so the flash before it stayed in the margins; it now clears them first |
 | 24-2 | The overhead map shows only in 4:3, and the edges glitch                    | fixed; its repeating pattern now repeats on into the margins |
 | 24-3 | The ground's textures go blurry or sharp as the camera moves                | not a port defect: the game draws only nearby ground with its fine textures, at 4:3 the same; a high resolution shows it more |
-| 24-4 | The wipe to the next hole, and a flash after a shot, cover only the 4:3 part | open; the turning wipe now draws at the renderer's resolution, but its picture is still 4:3; the fades, tiles, slices and spiral copy the frame with the CPU, and the motion blur loads it as blocks, so they hold only the N64's pixels |
+| 24-4 | The wipe to the next hole, and a flash after a shot, cover only the 4:3 part | fixed for the fades, the negative, slide-apart and the turn-away: the port captures the last frame on the GPU, margins and all, and draws them from it, wider; still open for the tiles, slices and spiral, which draw the CPU's copy |
 | 24-5 | The sun is cut off at the 4:3 edges                                         | fixed; the game culled it past the 4:3 screen and drew it at the screen's coordinates; on a wide screen it culls it past the margins and tags it to move back into them |
+| 24-6 | The wide screen wipes stop just short of the screen's edges               | open, parked |
+| 24-7 | The transition with Toad's outline, going to a new hole, is still 4:3       | open, parked |
 
 ## Found by replays and comparisons
 
