@@ -19,4 +19,15 @@ float RspScreenWidening(void);
 // Runs the display list to its end and sends what it drew to the GPU
 void RunRspTask(const Gfx *displayList);
 
+// The tasks between the two record the projections that a frame loads,
+// which the camera's view is in, for the frames shown between it and the
+// next to blend toward
+void BeginRspFrame(void);
+void EndRspFrame(void);
+
+// Has the tasks that follow, replays of a frame, draw it blend of the way
+// from the last frame's cameras to its own: 1 for its own, or negative to
+// leave the cameras alone
+void SetRspTween(float blend);
+
 #endif

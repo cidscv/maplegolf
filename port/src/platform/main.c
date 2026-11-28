@@ -112,12 +112,23 @@ void PcRunGfxTask(Gfx *displayList, u32 size, const void *framebuffer, bool ends
         }
     }
 
+    if (endsFrame) {
+        BeginRspFrame();
+    }
+
     RunRspTask(displayList);
+    if (endsFrame) {
+        EndRspFrame();
+    }
+
     // Then the display list draws the frames shown before it, while what it
-    // reads stays as the game left it
+    // reads stays as the game left it, each with the cameras that far from
+    // the last frame's
     for (i = 0; i < count; i++) {
         BeginRdpReplay(framebuffer, tweens[i].target, tweens[i].depth);
+        SetRspTween((float)(i + 1) / (float)(count + 1));
         RunRspTask(displayList);
+        SetRspTween(-1.0f);
         EndRdpReplay();
     }
 

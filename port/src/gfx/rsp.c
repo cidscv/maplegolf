@@ -158,6 +158,94 @@ static void ReadFixedMatrix(const uint8_t *bytes, bool isRomOrder, Matrix matrix
     }
 }
 
+// The projections that a frame loads, in order: the camera's view and
+// perspective, which LoadProjection multiplies into one, and others
+#define CAMERA_RECORD_MAX 16
+typedef struct CameraRecord {
+    int count;
+    Matrix projections[CAMERA_RECORD_MAX];
+} CameraRecord;
+
+// The last frame's projections and this one's, which a tween blends
+// between; whether a frame records them; how far a tween lies between
+// them, or negative for none; and the projections loaded so far in a task
+static CameraRecord f_CameraRecords[2];
+static int f_ThisFrameRecord;
+static bool f_IsRecordingCameras;
+static float f_TweenBlend = -1.0f;
+static int f_ProjectionLoads;
+
+// How far apart two projections may lie, as a share of their size, and
+// still be one camera moving between frames: further apart, the camera has
+// cut, and a tween between them would smear two views together
+#define CAMERA_MOVE_MAX 0.25f
+
+void BeginRspFrame(void) {
+    f_ThisFrameRecord ^= 1;
+    f_CameraRecords[f_ThisFrameRecord].count = 0;
+    f_IsRecordingCameras = true;
+}
+
+void EndRspFrame(void) {
+    f_IsRecordingCameras = false;
+}
+
+void SetRspTween(float blend) {
+    f_TweenBlend = blend;
+}
+
+// Whether two projections are one camera that moved a little: each row's
+// change is small beside the row's own size. The last row holds the
+// camera's position, scaled by the perspective, and the others its turn.
+static bool IsSameCamera(const Matrix before, const Matrix after) {
+    int row;
+    int column;
+
+    for (row = 0; row < 4; row++) {
+        float size = 0.0f;
+        float change = 0.0f;
+
+        for (column = 0; column < 4; column++) {
+            size += SDL_fabsf(after[row][column]) + SDL_fabsf(before[row][column]);
+            change += SDL_fabsf(after[row][column] - before[row][column]);
+        }
+
+        if (change > CAMERA_MOVE_MAX * (size * 0.5f) + 1e-4f) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Records a projection that a frame loads, and in a tween, blends it with
+// the last frame's of the same place in the order, when they're one camera
+static void TweenProjection(Matrix matrix) {
+    const CameraRecord *last = &f_CameraRecords[f_ThisFrameRecord ^ 1];
+    CameraRecord *this = &f_CameraRecords[f_ThisFrameRecord];
+    int index = f_ProjectionLoads++;
+    int row;
+    int column;
+
+    if (f_IsRecordingCameras && index < CAMERA_RECORD_MAX) {
+        SDL_memcpy(this->projections[index], matrix, sizeof(Matrix));
+        this->count = index + 1;
+    }
+
+    if (f_TweenBlend < 0.0f || index >= last->count || index >= this->count ||
+        !IsSameCamera(last->projections[index], matrix)) {
+        return;
+    }
+
+    for (row = 0; row < 4; row++) {
+        for (column = 0; column < 4; column++) {
+            float before = last->projections[index][row][column];
+
+            matrix[row][column] = before + ((matrix[row][column] - before) * f_TweenBlend);
+        }
+    }
+}
+
 static void LoadMatrix(uint32_t parameters, const void *address) {
     const uint8_t *bytes = address;
     Matrix matrix;
@@ -165,6 +253,7 @@ static void LoadMatrix(uint32_t parameters, const void *address) {
     ReadFixedMatrix(bytes, osPcIsRomOrder(bytes) != 0, matrix);
     if (parameters & G_MTX_PROJECTION) {
         if (parameters & G_MTX_LOAD) {
+            TweenProjection(matrix);
             SDL_memcpy(f_Rsp.projection, matrix, sizeof(matrix));
         }
         else {
@@ -893,6 +982,7 @@ void RunRspTask(const Gfx *displayList) {
     ResetRsp();
     ResetRdpForTask();
     f_IsNarrow = false;
+    f_ProjectionLoads = 0;
     stack[0] = OpenDisplayList(displayList);
     while (depth >= 0 && commandBudget-- != 0) {
         DisplayList *list = &stack[depth];
