@@ -192,6 +192,13 @@ static int f_HudAnchor;
 static bool f_KeepsToImage;
 // How far the sprites drawn now move back from where the game drew them
 static int f_SpriteShift;
+// How far the 2D parts drawn now moved since the last frame: their place
+// in quarter pixels and their texture in 1/32 texels
+static struct {
+    int x;
+    int y;
+    int s;
+} f_TweenMove;
 
 void ResetRdpForTask(void) {
     // A task starts with no color image of its own, but the RDP's other
@@ -201,6 +208,7 @@ void ResetRdpForTask(void) {
     f_HudAnchor = 0;
     f_KeepsToImage = false;
     f_SpriteShift = 0;
+    SDL_zero(f_TweenMove);
     BeginColorImagesTask();
 }
 
@@ -218,6 +226,23 @@ void SetRdpKeepsToImage(bool keepsToImage) {
 
 void SetRdpSpriteShift(int shift) {
     f_SpriteShift = shift;
+}
+
+void SetRdpTweenMove(int field, int value) {
+    switch (field) {
+        case PC_TWEEN_MOVE_X:
+            f_TweenMove.x = value;
+            break;
+        case PC_TWEEN_MOVE_Y:
+            f_TweenMove.y = value;
+            break;
+        case PC_TWEEN_MOVE_S:
+            f_TweenMove.s = value;
+            break;
+        default:
+            SDL_zero(f_TweenMove);
+            break;
+    }
 }
 
 // How far the HUD drawn now moves on the screen, in the N64's pixels: as
@@ -1992,6 +2017,23 @@ void DrawRdpTextureRectangle(
         // Copying steps four texels at a time
         sStep /= 4.0f;
         kind = MATERIAL_KIND_COPY;
+    }
+
+    // In a frame between two of the game's, a 2D part that moved since the
+    // last goes back the rest of the way
+    {
+        const float back = RspTweenBack();
+
+        if (back > 0.0f) {
+            const float x = ((float)f_TweenMove.x / 4.0f) * back;
+            const float y = ((float)f_TweenMove.y / 4.0f) * back;
+
+            rectangle.left -= x;
+            rectangle.right -= x;
+            rectangle.top -= y;
+            rectangle.bottom -= y;
+            s -= ((float)f_TweenMove.s / 32.0f) * back;
+        }
     }
 
     if (f_SpriteShift != 0) {

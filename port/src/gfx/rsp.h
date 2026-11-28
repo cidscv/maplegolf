@@ -30,4 +30,8 @@ void EndRspFrame(void);
 // leave the cameras alone
 void SetRspTween(float blend);
 
+// How much of the way from the last frame a tween still lies, 1 - its
+// blend, or 0 outside a tween
+float RspTweenBack(void);
+
 #endif

@@ -194,6 +194,10 @@ void SetRspTween(float blend) {
     f_TweenBlend = blend;
 }
 
+float RspTweenBack(void) {
+    return (f_TweenBlend < 0.0f) ? 0.0f : 1.0f - f_TweenBlend;
+}
+
 // Whether two projections are one camera that moved a little: each row's
 // change is small beside the row's own size. The last row holds the
 // camera's position, scaled by the perspective, and the others its turn.
@@ -605,14 +609,56 @@ static uint8_t FindFog(const float clip[4]) {
     return ClampToByte((clip[2] * reciprocal * f_Rsp.fogMultiplier) + f_Rsp.fogOffset);
 }
 
-static void LoadVertex(const uint8_t *bytes, bool isRomOrder, RspVertex *vertex) {
+// The last frame's copy of the vertices that the next load reads, which a
+// tween blends toward, and whether the next G_NOOP gives its address
+static const uint8_t *f_LastVertices;
+static bool f_IsLastVerticesNext;
+// How far a vertex may move between frames, in its own units, and its
+// texture coordinates in 10.5 texels, and still be blended: further, it
+// jumped or its coordinates wrapped
+#define TWEEN_VERTEX_MOVE_MAX 512
+#define TWEEN_TEXCOORD_MOVE_MAX (64 * 32)
+
+// The value at offset of the vertex, blended in a tween toward the last
+// frame's when it lies within reach
+static float ReadTweenedHalf(
+    const uint8_t *bytes,
+    bool isRomOrder,
+    const uint8_t *last,
+    bool isLastRomOrder,
+    int offset,
+    int reach
+) {
+    int16_t value = (int16_t)ReadHalf(bytes + offset, isRomOrder);
+    int16_t before;
+
+    if (last == NULL) {
+        return (float)value;
+    }
+
+    before = (int16_t)ReadHalf(last + offset, isLastRomOrder);
+    if (SDL_abs(value - before) > reach) {
+        return (float)value;
+    }
+
+    return (float)value - ((float)(value - before) * RspTweenBack());
+}
+
+static void LoadVertex(
+    const uint8_t *bytes,
+    bool isRomOrder,
+    const uint8_t *last,
+    bool isLastRomOrder,
+    RspVertex *vertex
+) {
     const Matrix *combined = &f_Rsp.combined;
     float position[3];
     float *clip = vertex->clip;
     int axis;
 
     for (axis = 0; axis < 3; axis++) {
-        position[axis] = (float)ReadHalf(bytes + (axis * 2), isRomOrder);
+        position[axis] =
+            ReadTweenedHalf(bytes, isRomOrder, last, isLastRomOrder, axis * 2, TWEEN_VERTEX_MOVE_MAX);
     }
 
     for (axis = 0; axis < 4; axis++) {
@@ -623,9 +669,11 @@ static void LoadVertex(const uint8_t *bytes, bool isRomOrder, RspVertex *vertex)
     ProjectVertex(vertex);
 
     vertex->texCoord[0] =
-        (float)ReadHalf(bytes + 8, isRomOrder) * f_Rsp.textureScale[0] / TEXEL_FRACTION;
+        ReadTweenedHalf(bytes, isRomOrder, last, isLastRomOrder, 8, TWEEN_TEXCOORD_MOVE_MAX) *
+        f_Rsp.textureScale[0] / TEXEL_FRACTION;
     vertex->texCoord[1] =
-        (float)ReadHalf(bytes + 10, isRomOrder) * f_Rsp.textureScale[1] / TEXEL_FRACTION;
+        ReadTweenedHalf(bytes, isRomOrder, last, isLastRomOrder, 10, TWEEN_TEXCOORD_MOVE_MAX) *
+        f_Rsp.textureScale[1] / TEXEL_FRACTION;
     SDL_memcpy(vertex->color, bytes + 12, 4);
 
     if (f_Rsp.draw.geometryMode & G_LIGHTING) {
@@ -644,8 +692,13 @@ static void LoadVertices(uint32_t w0, const void *address) {
     uint32_t end = (w0 >> 1) & 0x7F;
     const uint8_t *bytes = address;
     bool isRomOrder = osPcIsRomOrder(bytes) != 0;
+    // A tween blends the vertices toward the last frame's, where the game
+    // gave them, for this load alone
+    const uint8_t *last = (RspTweenBack() > 0.0f) ? f_LastVertices : NULL;
+    bool isLastRomOrder = (last != NULL) && osPcIsRomOrder(last) != 0;
     uint32_t i;
 
+    f_LastVertices = NULL;
     if (count > end || end > VERTEX_BUFFER_SIZE) {
         return;
     }
@@ -659,7 +712,13 @@ static void LoadVertices(uint32_t w0, const void *address) {
     }
 
     for (i = 0; i < count; i++) {
-        LoadVertex(bytes + (i * sizeof(Vtx)), isRomOrder, &f_Rsp.vertices[end - count + i]);
+        LoadVertex(
+            bytes + (i * sizeof(Vtx)),
+            isRomOrder,
+            (last != NULL) ? last + (i * sizeof(Vtx)) : NULL,
+            isLastRomOrder,
+            &f_Rsp.vertices[end - count + i]
+        );
     }
 }
 
@@ -983,6 +1042,8 @@ void RunRspTask(const Gfx *displayList) {
     ResetRdpForTask();
     f_IsNarrow = false;
     f_ProjectionLoads = 0;
+    f_LastVertices = NULL;
+    f_IsLastVerticesNext = false;
     stack[0] = OpenDisplayList(displayList);
     while (depth >= 0 && commandBudget-- != 0) {
         DisplayList *list = &stack[depth];
@@ -1083,7 +1144,14 @@ void RunRspTask(const Gfx *displayList) {
             case G_RDPHALF_1:
             case G_RDPHALF_2:
             case G_NOOP:
-                if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_INTO_MARGINS) {
+                if (f_IsLastVerticesNext) {
+                    f_LastVertices = (const uint8_t *)w1;
+                    f_IsLastVerticesNext = false;
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_TWEEN_VERTICES) {
+                    f_IsLastVerticesNext = true;
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_INTO_MARGINS) {
                     SetRdpRepeatsIntoMargins(true);
                 }
                 else if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_END) {
@@ -1101,6 +1169,10 @@ void RunRspTask(const Gfx *displayList) {
                 else if (((uint32_t)w1 & PC_GFX_TAG_SPRITE_SHIFT_MASK) ==
                     PC_GFX_TAG_SPRITE_SHIFT_BASE) {
                     SetRdpSpriteShift((int16_t)(w1 & 0xFFFF));
+                }
+                else if (((uint32_t)w1 & PC_GFX_TAG_TWEEN_MOVE_MASK) ==
+                    PC_GFX_TAG_TWEEN_MOVE_BASE) {
+                    SetRdpTweenMove((int)((w1 >> 16) & 0xFF), (int16_t)(w1 & 0xFFFF));
                 }
                 else if ((uint32_t)w1 == PC_GFX_TAG_NARROW || (uint32_t)w1 == PC_GFX_TAG_WIDE) {
                     f_IsNarrow = (uint32_t)w1 == PC_GFX_TAG_NARROW;

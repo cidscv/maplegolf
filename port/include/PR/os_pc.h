@@ -155,6 +155,23 @@ void osPcPreempt(void);
 #define PC_GFX_TAG_SPRITE_SHIFT(shift) (0x53480000u | ((u32)(shift) & 0xFFFFu))
 #define PC_GFX_TAG_SPRITE_SHIFT_MASK 0xFFFF0000u
 #define PC_GFX_TAG_SPRITE_SHIFT_BASE 0x53480000u
+/* How far the 2D parts that follow moved since the last frame, which the
+   frames drawn between the two take back the rest of the way: a field and
+   a signed value, the field one of PC_TWEEN_MOVE_*. The parts placed by
+   the camera's turn, such as the distant scenery and the sun, keep pace
+   with the camera that way. PC_TWEEN_MOVE_NONE ends them. */
+#define PC_GFX_TAG_TWEEN_MOVE(field, value) \
+    (0x54000000u | ((u32)(field) << 16) | ((u32)(value) & 0xFFFFu))
+#define PC_GFX_TAG_TWEEN_MOVE_MASK 0xFF000000u
+#define PC_GFX_TAG_TWEEN_MOVE_BASE 0x54000000u
+#define PC_TWEEN_MOVE_NONE 0
+#define PC_TWEEN_MOVE_X 1 /* In quarter pixels */
+#define PC_TWEEN_MOVE_Y 2 /* In quarter pixels */
+#define PC_TWEEN_MOVE_S 3 /* In 1/32 texels, as texture rectangles count */
+/* The next G_NOOP's word is the address of the last frame's copy of the
+   vertices that the next gSPVertex loads, which the frames drawn between
+   the two blend toward, as the sky's are */
+#define PC_GFX_TAG_TWEEN_VERTICES 0x56545758u
 #define PC_GFX_TAG_NARROW 0x4E415257u
 #define PC_GFX_TAG_WIDE 0x57494431u
 

@@ -2617,6 +2617,35 @@ static u8 *NoiseTexelsToDraw(void) {
 // Draws the sky dome around the camera and, when the scene has one, the sun.
 // The sun is a textured rectangle placed from the camera's yaw against the
 // light's, and the dome's height above the horizon.
+#ifdef TARGET_PC
+// Where each view last drew the sun, for the frames drawn between two of
+// the game's to move it smoothly; past SUN_MOVE_CUT pixels the view cut
+static s32 f_PcLastSunX[SKY_VIEW_COUNT];
+static s32 f_PcLastSunY[SKY_VIEW_COUNT];
+static Boolean f_PcHasLastSun[SKY_VIEW_COUNT];
+#    define SUN_MOVE_CUT 64
+
+// Tags the sun with how far it moved since the view last drew it
+static void NoteSunMove(Gfx **gfx, s32 cameraIndex) {
+    s32 x = (s32)f_SunScreenX[cameraIndex];
+    s32 y = (s32)f_SunScreenY[cameraIndex];
+    s32 xMove = x - f_PcLastSunX[cameraIndex];
+    s32 yMove = y - f_PcLastSunY[cameraIndex];
+
+    if (!f_PcHasLastSun[cameraIndex] || xMove > SUN_MOVE_CUT || xMove < -SUN_MOVE_CUT ||
+        yMove > SUN_MOVE_CUT || yMove < -SUN_MOVE_CUT) {
+        xMove = 0;
+        yMove = 0;
+    }
+
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_X, xMove * 4));
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, yMove * 4));
+    f_PcLastSunX[cameraIndex] = x;
+    f_PcLastSunY[cameraIndex] = y;
+    f_PcHasLastSun[cameraIndex] = TRUE;
+}
+#endif
+
 void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s32 cameraIndex) {
     Gfx *gfx = *displayListHead;
     SkyColors *colors;
@@ -2744,6 +2773,15 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
         G_MTX_MODELVIEW | G_MTX_LOAD | G_MTX_NOPUSH
     );
     gSPPerspNormalize(gfx++, g_ScreenEffectPerspectiveNormalization);
+#ifdef TARGET_PC
+    // The last frame's sky, in the other buffer, for the frames drawn
+    // between the two to blend toward
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_VERTICES);
+    gDPNoOpTag(
+        gfx++,
+        (uintptr_t)f_SkyVertices[(g_MatrixBufferIndex ^ 1) + (cameraIndex * MATRIX_BUFFER_COUNT)]
+    );
+#endif
     gSPVertex(
         gfx++,
         f_SkyVertices[g_MatrixBufferIndex + (cameraIndex * MATRIX_BUFFER_COUNT)],
@@ -2788,6 +2826,7 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
                 SUN_CULL_MARGIN + WideScreenMargin()
             )) {
 #ifdef TARGET_PC
+            NoteSunMove(&gfx, cameraIndex);
             f_SunScreenX[cameraIndex] += SunShift();
             gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(-SunShift()));
 #endif
@@ -2957,6 +2996,7 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
 
 #ifdef TARGET_PC
             gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(0));
+            gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
             f_SunScreenX[cameraIndex] -= SunShift();
 #endif
         }
@@ -2982,6 +3022,45 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
 
 // Draws the sky and, below it, the course's backdrop in strips that follow the
 // camera's yaw and pitch
+#ifdef TARGET_PC
+// The backdrop's yaw texel and top row as each view last drew them, for
+// the frames drawn between two of the game's to move it smoothly
+static s32 f_PcLastBackdropYaw[SKY_VIEW_COUNT];
+static s32 f_PcLastBackdropY[SKY_VIEW_COUNT];
+static Boolean f_PcHasLastBackdrop[SKY_VIEW_COUNT];
+// Past these the view has cut rather than turned: a sixteenth of a turn,
+// in the yaw's 1/32 texels, and rows
+#    define BACKDROP_YAW_CUT ((s32)(BACKDROP_YAW_TEXELS / 16))
+#    define BACKDROP_Y_CUT 48
+
+// Tags the backdrop's strips with how far they moved since the view last
+// drew them, which the port's frames between the two take back
+static void NoteBackdropMove(Gfx **gfx, s32 cameraIndex, s32 yawOffset, s32 stripY) {
+    s32 yawMove = yawOffset - f_PcLastBackdropYaw[cameraIndex];
+    s32 yMove = stripY - f_PcLastBackdropY[cameraIndex];
+
+    // The yaw wraps around the turn the short way
+    if (yawMove > (s32)(BACKDROP_YAW_TEXELS / 2)) {
+        yawMove -= (s32)BACKDROP_YAW_TEXELS;
+    }
+    else if (yawMove < -(s32)(BACKDROP_YAW_TEXELS / 2)) {
+        yawMove += (s32)BACKDROP_YAW_TEXELS;
+    }
+
+    if (!f_PcHasLastBackdrop[cameraIndex] || yawMove > BACKDROP_YAW_CUT ||
+        yawMove < -BACKDROP_YAW_CUT || yMove > BACKDROP_Y_CUT || yMove < -BACKDROP_Y_CUT) {
+        yawMove = 0;
+        yMove = 0;
+    }
+
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_S, yawMove));
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, yMove * 4));
+    f_PcLastBackdropYaw[cameraIndex] = yawOffset;
+    f_PcLastBackdropY[cameraIndex] = stripY;
+    f_PcHasLastBackdrop[cameraIndex] = TRUE;
+}
+#endif
+
 void DrawBackdrop(Gfx **displayListHead, CameraView *view, s32 cameraIndex) {
     Gfx *gfx;
     Boolean isNibbleImage;
@@ -3036,6 +3115,10 @@ void DrawBackdrop(Gfx **displayListHead, CameraView *view, s32 cameraIndex) {
             g_HorizonRow = stripY;
         }
     }
+
+#ifdef TARGET_PC
+    NoteBackdropMove(&gfx, cameraIndex, yawOffset, stripY);
+#endif
 
     gDPPipeSync(gfx++);
     gDPSetTexturePersp(gfx++, G_TP_NONE);
@@ -3330,6 +3413,7 @@ void DrawBackdrop(Gfx **displayListHead, CameraView *view, s32 cameraIndex) {
     gDPPipeSync(gfx++);
 #ifdef TARGET_PC
     gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_END);
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
 #endif
     *displayListHead = gfx;
 }

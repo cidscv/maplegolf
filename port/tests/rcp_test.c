@@ -157,6 +157,50 @@ static void RunList(Gfx *end) {
     RunRspTask(f_DisplayList);
 }
 
+// Draws an 8 by 8 texture rectangle at 8, 8 whose part has moved 8
+// texels and 4 rows since the last frame, as the game tags the backdrop,
+// in a tween blend of the way from the last frame, or outside one for a
+// negative blend
+static void DrawMovedRectangle(float blend) {
+    Gfx *gfx = BeginList(f_DisplayList);
+
+    ResetCapture();
+    gDPSetCycleType(gfx++, G_CYC_1CYCLE);
+    gDPSetCombineMode(gfx++, G_CC_DECALRGBA, G_CC_DECALRGBA);
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_S, 8 * 32));
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, 4 * 4));
+    gSPTextureRectangle(gfx++, 8 << 2, 8 << 2, 16 << 2, 16 << 2, G_TX_RENDERTILE, 0, 0, 1 << 10, 1 << 10);
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
+    SetRspTween(blend);
+    RunList(gfx);
+    SetRspTween(-1.0f);
+}
+
+// A part that moved since the last frame, as the backdrop does when the
+// camera turns, goes back the rest of the way in a tween: halfway between
+// the frames, half of its move, in place and texture alike
+static void TestTweenMovesBackParts(void) {
+    GfxVertex frame[6];
+    int i;
+
+    DrawMovedRectangle(-1.0f);
+    EXPECT(f_Gpu.vertexCount == 6);
+    SDL_memcpy(frame, f_Gpu.vertices, sizeof(frame));
+    DrawMovedRectangle(0.5f);
+    EXPECT(f_Gpu.vertexCount == 6);
+    for (i = 0; i < 6 && i < (int)f_Gpu.vertexCount; i++) {
+        // Two of 4 rows back, in clip space over the image's height
+        EXPECT_NEAR(
+            f_Gpu.vertices[i].position[1] - frame[i].position[1],
+            2.0 * 2.0 / IMAGE_HEIGHT,
+            1e-5
+        );
+        EXPECT_NEAR(f_Gpu.vertices[i].position[0], frame[i].position[0], 1e-5);
+        EXPECT_NEAR(f_Gpu.vertices[i].texCoord[0] - frame[i].texCoord[0], -4.0, 1e-4);
+        EXPECT_NEAR(f_Gpu.vertices[i].texCoord[1], frame[i].texCoord[1], 1e-4);
+    }
+}
+
 // A fill in the fill mode draws one rectangle of the fill color, which
 // writes alpha, without blending or depth
 static void TestFillRectangle(void) {
@@ -2651,6 +2695,7 @@ int main(void) {
     InitRdp();
     InitRsp();
     TestFillRectangle();
+    TestTweenMovesBackParts();
     TestReversedRectanglesDrawNothing();
     TestTriangleTransform();
     TestNearPlaneClipping();

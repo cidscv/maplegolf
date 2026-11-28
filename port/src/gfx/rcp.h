@@ -88,6 +88,11 @@ void SetRdpKeepsToImage(bool keepsToImage);
 // PC_GFX_TAG_SPRITE_SHIFT tags; 0 for none
 void SetRdpSpriteShift(int shift);
 
+// How far the 2D parts that follow moved since the last frame, in one of
+// the game's PC_TWEEN_MOVE_* fields, for the frames drawn between the two
+// to take back; PC_TWEEN_MOVE_NONE ends them
+void SetRdpTweenMove(int field, int value);
+
 // Runs one RDP command, other than the texture rectangles, which need the
 // two words that follow them in the display list
 void RunRdpCommand(uint32_t w0, uintptr_t w1, const RcpMemory *memory);
