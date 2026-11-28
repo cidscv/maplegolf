@@ -19,7 +19,8 @@ static void PrintUsage(const char *program) {
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--screenshot-tween N] "
         "[--input-script PATH] "
-        "[--record PATH] [--state-log PATH] [--version] [ROM]",
+        "[--record PATH] [--state-log PATH] [--host PORT [--players N] [--input-delay N]] "
+        "[--join HOST[:PORT]] [--version] [ROM]",
         program
     );
 }
@@ -46,6 +47,9 @@ bool ParseOptions(int argc, char **argv, Options *options) {
     SDL_zerop(options);
     options->frameRate = -1;
     options->screenshotTween = -1;
+    options->hostPort = OPTIONS_DEFAULT_PORT;
+    options->playerCount = 2;
+    options->inputDelay = OPTIONS_DEFAULT_INPUT_DELAY;
     for (i = 1; i < argc; i++) {
         const char *argument = argv[i];
 
@@ -135,6 +139,34 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         else if (SDL_strcmp(argument, "--state-log") == 0 && i + 1 < argc) {
             options->stateLogPath = argv[++i];
         }
+        else if (SDL_strcmp(argument, "--host") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], 1, 65535, &number)) {
+                SDL_Log("The port to host on must be from 1 to 65535");
+                return false;
+            }
+
+            options->isHosting = true;
+            options->hostPort = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--players") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], 1, OPTIONS_PLAYER_MAX, &number)) {
+                SDL_Log("An online game has 1 to %d players", OPTIONS_PLAYER_MAX);
+                return false;
+            }
+
+            options->playerCount = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--input-delay") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], 0, OPTIONS_INPUT_DELAY_MAX, &number)) {
+                SDL_Log("The input delay must be from 0 to %d frames", OPTIONS_INPUT_DELAY_MAX);
+                return false;
+            }
+
+            options->inputDelay = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--join") == 0 && i + 1 < argc) {
+            options->joinAddress = argv[++i];
+        }
         else if (SDL_strcmp(argument, "--headless") == 0) {
             options->isHeadless = true;
         }
@@ -154,6 +186,11 @@ bool ParseOptions(int argc, char **argv, Options *options) {
             PrintUsage(argv[0]);
             return false;
         }
+    }
+
+    if (options->isHosting && options->joinAddress != NULL) {
+        SDL_Log("A game either hosts or joins, not both");
+        return false;
     }
 
     return true;

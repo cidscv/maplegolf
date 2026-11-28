@@ -42,6 +42,7 @@
 #include "input_recorder.h"
 #include "input_script.h"
 #include "lockstep.h"
+#include "netplay.h"
 #include "options.h"
 #include "port/nusys_host.h"
 #include "port/os_host.h"
@@ -796,6 +797,12 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
 static void OpenMenu(void) {
     MenuSettings current;
 
+    // The menu pauses the game, which online play can't
+    if (IsNetplayActive()) {
+        SDL_Log("The settings menu can't open during online play yet");
+        return;
+    }
+
     DescribeSettings(&f_Config, &current);
     OpenSettingsMenu(&current);
 }
@@ -1094,6 +1101,125 @@ static void PresentUntil(Uint64 end) {
     }
 }
 
+// --- Online play ---
+
+// The options' limits are online play's
+SDL_COMPILE_TIME_ASSERT(netplay_port, OPTIONS_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
+SDL_COMPILE_TIME_ASSERT(netplay_players, OPTIONS_PLAYER_MAX == NET_PLAYER_MAX);
+SDL_COMPILE_TIME_ASSERT(netplay_delay, OPTIONS_INPUT_DELAY_MAX == NET_INPUT_DELAY_MAX);
+
+// How long the game waits for a player before the log says so
+#define NETPLAY_WAIT_LOG_MS 500
+
+static void TakeLocalNetPad(long frame, NetPad *pad) {
+    OSContPad contPad;
+
+    TakeFirstPortPad(frame, &contPad);
+    pad->buttons = contPad.button;
+    pad->stickX = contPad.stick_x;
+    pad->stickY = contPad.stick_y;
+}
+
+static bool ReadNetplayPad(long frame, int port, OSContPad *pad) {
+    NetPad netPad;
+
+    if (!GetNetplayPad(frame, port, &netPad)) {
+        return false;
+    }
+
+    SDL_zerop(pad);
+    pad->button = netPad.buttons;
+    pad->stick_x = netPad.stickX;
+    pad->stick_y = netPad.stickY;
+    return true;
+}
+
+// Holds the next retrace until every player's controller for the game's
+// next frame has come, showing the last frame meanwhile. Gives false if the
+// game has to stop: if it's told to quit, or a player it waits for has left.
+static bool AwaitNetplayFrame(void) {
+    const long frame = CountGameFrames();
+    const Uint64 presentPeriod = SDL_NS_PER_SECOND / (Uint64)SDL_max(f_PresentRate, 1);
+    Uint64 start = 0;
+    Uint64 lastPresent = 0;
+    bool isWaitLogged = false;
+
+    while (true) {
+        Uint64 now;
+
+        switch (PrepareNetplayFrame(frame, TakeLocalNetPad)) {
+            case NETPLAY_FRAME_READY:
+                if (isWaitLogged) {
+                    SDL_Log(
+                        "Online: went on after %" SDL_PRIu64 " ms",
+                        (SDL_GetTicksNS() - start) / SDL_NS_PER_MS
+                    );
+                }
+
+                return true;
+            case NETPLAY_FRAME_LOST:
+                SDL_Log(
+                    "Online: player %d has gone, so the game can't go on",
+                    FindMissingNetplayPlayer(frame) + 1
+                );
+                return false;
+            case NETPLAY_FRAME_WAITING:
+                break;
+        }
+
+        now = SDL_GetTicksNS();
+        if (start == 0) {
+            start = now;
+            lastPresent = now;
+        }
+        else if (!isWaitLogged && now - start > NETPLAY_WAIT_LOG_MS * SDL_NS_PER_MS) {
+            SDL_Log(
+                "Online: waiting for player %d at frame %ld",
+                FindMissingNetplayPlayer(frame) + 1,
+                frame
+            );
+            isWaitLogged = true;
+        }
+
+        if (f_Window != NULL && now - lastPresent >= presentPeriod) {
+            PresentShownFrame();
+            lastPresent = now;
+        }
+
+        WaitForNetplay(1);
+        if (PollQuitEvents()) {
+            return false;
+        }
+    }
+}
+
+// Hosts or joins as the options say, if they do, and waits for every
+// player; then the game plays the session's controllers. Gives false if
+// it can't.
+static bool StartOnlinePlay(const Options *options) {
+    NetplayOptions netplay = {
+        .joinAddress = options->joinAddress,
+        .port = (uint16_t)options->hostPort,
+        .playerCount = options->playerCount,
+        .inputDelay = options->inputDelay,
+    };
+
+    if (!options->isHosting && options->joinAddress == NULL) {
+        return true;
+    }
+
+    if (!StartNetplay(&netplay, PollQuitEvents)) {
+        return false;
+    }
+
+    ShareControllers(
+        (u8)((1u << GetNetplayPlayerCount()) - 1),
+        GetNetplayPlayerIndex(),
+        ReadNetplayPad
+    );
+    return true;
+}
+
 // Raises the retraces at their own pace, whatever the display's rate. After
 // a stall the clock starts afresh rather than rush the game to catch up.
 // Every retrace finds the game done with the one before: in lockstep, each
@@ -1137,7 +1263,7 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
             continue;
         }
 
-        if (!isLockstep && f_IsUnfocused && f_Config.pausesWhenUnfocused) {
+        if (!isLockstep && f_IsUnfocused && f_Config.pausesWhenUnfocused && !IsNetplayActive()) {
             WaitWhileUnfocused();
             next = SDL_GetTicksNS();
             StartStallWatch(&stallWatch, next, CountGameFrames());
@@ -1147,6 +1273,10 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         UpdateControllers();
 
         if (!isLockstep && !AwaitGameInLockstep(frameCount - 1, PollQuitEvents)) {
+            break;
+        }
+
+        if (IsNetplayActive() && !AwaitNetplayFrame()) {
             break;
         }
 
@@ -1262,6 +1392,8 @@ static bool ShutDown(
     }
 
     StopStateLog();
+    ShareControllers(0, 0, NULL);
+    StopNetplay();
     RecordFirstPort(NULL);
     if (!CloseInputRecorder(f_Recorder)) {
         SDL_Log("The input recording is incomplete: a write failed");
@@ -1467,6 +1599,15 @@ int main(int argc, char *argv[]) {
     SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
     PlayInputScript(script);
     RecordFirstPort(f_Recorder);
+    if (!StartOnlinePlay(&options)) {
+        (void)CloseInputRecorder(f_Recorder);
+        StopStateLog();
+        FreeInputScript(script);
+        SDL_free(rom);
+        SDL_Quit();
+        return EXIT_FAILURE;
+    }
+
     PcInsertCartridge(rom, romSize);
     FillGameRomArrays();
     PcInitOs();

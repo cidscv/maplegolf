@@ -10,6 +10,12 @@
 
 #include "config.h"
 
+// Online play's defaults
+#define OPTIONS_DEFAULT_PORT 27064
+#define OPTIONS_DEFAULT_INPUT_DELAY 3
+#define OPTIONS_PLAYER_MAX 4
+#define OPTIONS_INPUT_DELAY_MAX 30
+
 typedef struct Options {
     const char *romPath;
     const char *savePath;
@@ -27,6 +33,13 @@ typedef struct Options {
     AspectChoice aspect;
     long frameLimit; // Retraces to run, or 0 for no limit
     long gameFrameLimit; // The game's frames to run, or 0 for no limit
+    // Online play: to host on hostPort for playerCount players, or to join
+    // the host at joinAddress, "name" or "name:port"
+    bool isHosting;
+    int hostPort;
+    int playerCount;
+    int inputDelay; // In the game's frames
+    const char *joinAddress;
     bool isFullscreen;
     bool isGpuDebug;
     bool isHeadless;

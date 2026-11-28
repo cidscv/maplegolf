@@ -177,6 +177,35 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="057e", ATTRS{idProduct}=="0337", TAG+="uacce
 
 Then reconnect the adapter.
 
+### Play online (early test)
+
+Online play is being built: for now, one player hosts and the others join
+by address, from the command line, and everyone starts the game from boot
+together. There is no lobby or relay server yet, so the host's port must
+be reachable, as on one machine or a local network. The settings menu
+can't open during an online game, and the game doesn't pause when its
+window loses the focus.
+
+Host a game for 2 players, on port 27064 unless you give another:
+
+```sh
+build/pc/linux/port/src/mariogolf64 --host 27064 --players 2 baserom.us.z64
+```
+
+Join it, from the same machine or another:
+
+```sh
+build/pc/linux/port/src/mariogolf64 --join HOST[:PORT] baserom.us.z64
+```
+
+Each player plays with their first controller, or the keyboard, which
+plays the port of their player number. Each controller reaches the game
+`--input-delay` frames after it's read, 3 by default (a tenth of a
+second), so that it has time to reach the other players; the host sets it
+for everyone. Each game waits for every player's controller before it
+plays a frame, and stops if a player it waits for leaves. Start every
+player from the same save, or no save, until the host's save is shared.
+
 ## Record and replay a session
 
 A recording is an input script: a text file with a line for each game frame
@@ -305,6 +334,9 @@ what it holds.
 | `src/kmc/`      | KMC's C library: its random numbers and CORDIC trigonometry        |
 | `src/gfx/`      | The display list interpreter, its SDL_GPU backend, and its shaders |
 | `src/platform/` | `main`, the window, input, audio output, saves, and the ROM file   |
+| `src/menu/`     | The settings menu, drawn with Dear ImGui                           |
+| `src/net/`      | Online play: the session and its messages, over ENet               |
+| `src/game/`     | The game's data in the host's layout, and the state's hashes       |
 | `android/`      | The Android app's Gradle project and manifest                      |
 | `tests/`        | Unit tests and fuzz targets, run by CTest                          |
 | `playthroughs/` | Recorded sessions, and the notes made while recording them         |

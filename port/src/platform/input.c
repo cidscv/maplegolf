@@ -45,6 +45,10 @@ static const InputScript *f_Script;
 static InputRecorder *f_Recorder;
 static bool f_HasRecordingFailed;
 static long f_FirstPortReadCount; // The game's frames, as it reads once each
+// Online play's controllers, which the game reads in place of the ports'
+static SharedPadSource f_SharedSource;
+static u8 f_SharedPortBits;
+static int f_SharedLocalPort;
 // The keys pressed since the last update, which may be let go already,
 // and the keyboard as the update plays it; the platform's thread's alone
 static bool f_TappedKeys[SDL_SCANCODE_COUNT];
@@ -278,6 +282,26 @@ void SetPadBindings(const PadBindings *bindings) {
     f_Bindings = *bindings;
 }
 
+void ShareControllers(u8 portBits, int localPort, SharedPadSource source) {
+    SDL_LockMutex(f_Lock);
+    f_SharedSource = source;
+    f_SharedPortBits = portBits;
+    f_SharedLocalPort = localPort;
+    SDL_UnlockMutex(f_Lock);
+}
+
+void TakeFirstPortPad(long frame, OSContPad *pad) {
+    SDL_LockMutex(f_Lock);
+    *pad = f_Ports[0].pad;
+    pad->button |= f_Ports[0].unreadButtons;
+    f_Ports[0].unreadButtons = 0;
+    if (f_Script != NULL) {
+        (void)FindScriptedPad(f_Script, frame, pad);
+    }
+
+    SDL_UnlockMutex(f_Lock);
+}
+
 void PlayInputScript(const InputScript *script) {
     SDL_LockMutex(f_Lock);
     f_Script = script;
@@ -292,6 +316,12 @@ u8 PcGetConnectedControllers(void) {
     int i;
 
     SDL_LockMutex(f_Lock);
+    if (f_SharedSource != NULL) {
+        bits = f_SharedPortBits;
+        SDL_UnlockMutex(f_Lock);
+        return bits;
+    }
+
     for (i = 0; i < PORT_COUNT; i++) {
         bits |= f_Ports[i].isConnected ? (u8)(1u << i) : 0;
     }
@@ -326,10 +356,33 @@ static void RecordFirstPortFrame(long frame, const OSContPad *pad) {
     }
 }
 
+// The game reads its ports in order once a frame, the first first, which
+// counts the frame
+static void ReadSharedPad(int port, OSContPad *pad) {
+    const long frame = (port == 0) ? f_FirstPortReadCount : f_FirstPortReadCount - 1;
+
+    if (!(f_SharedPortBits & (1u << port)) || !f_SharedSource(frame, port, pad)) {
+        SDL_zerop(pad);
+    }
+
+    if (port == 0) {
+        if (f_Recorder != NULL) {
+            RecordFirstPortFrame(f_FirstPortReadCount, pad);
+        }
+
+        f_FirstPortReadCount++;
+    }
+}
+
 void PcReadControllerPad(int port, OSContPad *pad) {
     SDL_assert(pad != NULL);
     SDL_zerop(pad);
-    if (port >= 0 && port < PORT_COUNT) {
+    if (port >= 0 && port < PORT_COUNT && f_SharedSource != NULL) {
+        SDL_LockMutex(f_Lock);
+        ReadSharedPad(port, pad);
+        SDL_UnlockMutex(f_Lock);
+    }
+    else if (port >= 0 && port < PORT_COUNT) {
         SDL_LockMutex(f_Lock);
         *pad = f_Ports[port].pad;
         pad->button |= f_Ports[port].unreadButtons;
@@ -350,12 +403,25 @@ void PcReadControllerPad(int port, OSContPad *pad) {
     }
 }
 
+// The device port that plays the game's port: in online play, the first
+// port's devices play the local player's, and no device plays the others'.
+// Takes f_Lock.
+static int FindDevicePort(int port) {
+    if (f_SharedSource != NULL) {
+        return (port == f_SharedLocalPort) ? 0 : -1;
+    }
+
+    return port;
+}
+
 int PcHasRumble(int port) {
     int canRumble = 0;
 
     if (port >= 0 && port < PORT_COUNT) {
         SDL_LockMutex(f_Lock);
-        canRumble = f_Ports[port].canRumble;
+        const int devicePort = FindDevicePort(port);
+
+        canRumble = (devicePort >= 0) && f_Ports[devicePort].canRumble;
         SDL_UnlockMutex(f_Lock);
     }
 
@@ -367,7 +433,12 @@ int PcHasRumble(int port) {
 void PcSetRumble(int port, int isOn) {
     if (port >= 0 && port < PORT_COUNT) {
         SDL_LockMutex(f_Lock);
-        f_Ports[port].wantsRumble = isOn != 0;
+        const int devicePort = FindDevicePort(port);
+
+        if (devicePort >= 0) {
+            f_Ports[devicePort].wantsRumble = isOn != 0;
+        }
+
         SDL_UnlockMutex(f_Lock);
     }
 }

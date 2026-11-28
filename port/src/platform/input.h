@@ -66,6 +66,24 @@ long CountGameFrames(void);
 // outlive its use, and a failed write is logged once.
 void RecordFirstPort(InputRecorder *recorder);
 
+// --- Online play, where the game plays every player's controllers ---
+
+// Reads the game's controller for a frame and a port from online play's
+// session, or gives false if it hasn't one
+typedef bool (*SharedPadSource)(long frame, int port, OSContPad *pad);
+
+// From now on, the game sees the ports in portBits connected, and reads
+// each from source by its frame, and not from the devices, which play the
+// session's local player: what the first port's devices do goes to the
+// session through TakeFirstPortPad, and the rumble that the game asks of
+// localPort goes to the first port's gamepad. NULL stops.
+void ShareControllers(u8 portBits, int localPort, SharedPadSource source);
+
+// What the first port's devices hold now, with the presses since the last
+// take, and the script's frame in place of them, if the script holds it,
+// for the session to send as the local player's controller for frame
+void TakeFirstPortPad(long frame, OSContPad *pad);
+
 // --- The touch controls (touch_controls.h), which play the first port ---
 
 // Lays the touch controls out on the screen, and again whenever it
