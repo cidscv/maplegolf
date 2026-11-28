@@ -16,6 +16,7 @@ typedef struct Options {
     const char *configPath;
     const char *screenshotPath;
     const char *renderedScreenshotPath; // At the renderer's resolution
+    int screenshotTween; // The tween that it saves, or -1 for the frame
     const char *inputScriptPath;
     const char *recordingPath;
     int renderScale; // 0 to choose from the display

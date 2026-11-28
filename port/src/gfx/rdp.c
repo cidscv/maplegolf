@@ -1173,11 +1173,31 @@ static void NoteDepthFill(
 // Notes a copy of pixels into the depth image at address from their
 // source, a depth target at its use sourceUse. A copy that carries on the
 // rows of the last write, a copy from the same source, lengthens it.
+static float TakeDepthClear(const uint8_t *address);
+
 static void NoteDepthCopy(const uint8_t *address, const GfxCopy *pixels, uint64_t sourceUse) {
-    int count = CountDepthWrites();
+    float cleared = TakeDepthClear(address);
+    int count;
     DepthWrite *copy;
 
     SDL_assert(pixels->source != NULL && pixels->width != 0 && pixels->height != 0);
+    // A clear that still waits for the depth image came first, so it goes
+    // before the copy as a fill of the whole image. Left to the pass, it
+    // would follow the pass's copies and wipe them out, as when the game
+    // clears the depth and then copies a saved frame's depth back in.
+    if (cleared >= 0.0f) {
+        NoteDepthFill(
+            address,
+            0.0f,
+            0.0f,
+            (float)f_Rdp.colorImageWidth,
+            (float)((f_Rdp.colorImage != NULL) ? ColorImageTargetHeight(f_Rdp.colorImage) :
+                                                 SDL_max(f_Rdp.scissor.bottom, 1)),
+            cleared
+        );
+    }
+
+    count = CountDepthWrites();
     if (count != 0) {
         DepthWrite *last = &f_Rdp.depthWrites[count - 1];
 
@@ -1742,6 +1762,44 @@ static void NoteDepthOfCopy(const TileSource *texels, const GfxCopy *pixels) {
 // holds the texels' image to the color image's, at the renderer's scale,
 // when there is one, along with any depth drawn into their memory; the
 // texels start at whole texel s, t. Returns whether it copied them.
+// In a replay, notes the depth that a copy into the depth image's memory
+// brings, for the replay's depth, which the copy's colors don't reach: as
+// the game copies a saved frame's depth back in before drawing over it
+static void NoteReplayDepthCopy(const Rectangle *rectangle, int tileIndex, uint32_t s, uint32_t t) {
+    TileSource texels;
+    GfxCopy copy;
+    int left = SDL_max((int)rectangle->left, (int)f_Rdp.scissor.left);
+    int top = SDL_max((int)rectangle->top, (int)f_Rdp.scissor.top);
+    int right = SDL_min((int)rectangle->right, (int)f_Rdp.scissor.right);
+    int bottom = SDL_min((int)rectangle->bottom, (int)f_Rdp.scissor.bottom);
+
+    right = SDL_min(right, (int)f_Rdp.colorImageWidth);
+    if (right <= left || bottom <= top) {
+        return;
+    }
+
+    s += (uint32_t)(left - (int)rectangle->left);
+    t += (uint32_t)(top - (int)rectangle->top);
+    if (!FindTileSource(
+            &f_Rdp.tmem,
+            tileIndex,
+            s,
+            t,
+            (uint32_t)(right - left),
+            (uint32_t)(bottom - top),
+            &texels
+        )) {
+        return;
+    }
+
+    SDL_zero(copy);
+    copy.x = (uint16_t)left;
+    copy.y = (uint16_t)top;
+    copy.width = (uint16_t)(right - left);
+    copy.height = (uint16_t)(bottom - top);
+    NoteDepthOfCopy(&texels, &copy);
+}
+
 static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s, uint32_t t) {
     GfxTarget *destination;
     GfxTarget *source;
@@ -1754,6 +1812,16 @@ static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s
 
     if (IsRectangleEmpty(rectangle)) {
         return false;
+    }
+
+    // A replay draws only into the frame buffer, but takes in the depth
+    // that a copy into the depth image's memory brings
+    if (f_Replay.isActive && f_Rdp.colorImageAddress != f_Replay.framebuffer) {
+        if (IsDrawingDepthImage()) {
+            NoteReplayDepthCopy(rectangle, tileIndex, s, t);
+        }
+
+        return true;
     }
 
     if (!HasFrameRoom(&f_Frame, 0, 0)) {

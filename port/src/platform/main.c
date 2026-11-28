@@ -84,6 +84,7 @@ static const void *f_ShownFramebuffer; // What the last retrace showed
 // The frames that the renderer draws between two of the game's, and how
 // many it shows a second
 static int f_TweenCount;
+SDL_COMPILE_TIME_ASSERT(tween_max, CONFIG_TWEEN_MAX == COLOR_IMAGE_TWEEN_MAX);
 static int f_PresentRate;
 // When the shown frame buffer last changed, and how long the one before it
 // showed
@@ -952,7 +953,11 @@ static void RememberWindow(void) {
 // they go in the order that each needs: the renderer's targets before the
 // backend, and the backend before the device. A game that won't halt
 // still holds them, so the program leaves without releasing anything.
-static bool ShutDown(const char *screenshotPath, const char *renderedScreenshotPath) {
+static bool ShutDown(
+    const char *screenshotPath,
+    const char *renderedScreenshotPath,
+    int screenshotTween
+) {
     bool isOutputWhole = true;
 
     RememberWindow();
@@ -975,7 +980,7 @@ static bool ShutDown(const char *screenshotPath, const char *renderedScreenshotP
     }
 
     if (renderedScreenshotPath != NULL &&
-        !SaveRenderedImage(f_ShownFramebuffer, renderedScreenshotPath)) {
+        !SaveRenderedImage(f_ShownFramebuffer, screenshotTween, renderedScreenshotPath)) {
         isOutputWhole = false;
     }
 
@@ -1170,7 +1175,8 @@ int main(int argc, char *argv[]) {
         );
     }
 
-    if (!ShutDown(options.screenshotPath, options.renderedScreenshotPath) || !isFinished) {
+    if (!ShutDown(options.screenshotPath, options.renderedScreenshotPath, options.screenshotTween) ||
+        !isFinished) {
         FreeInputScript(script);
         SDL_free(rom);
         return EXIT_FAILURE;

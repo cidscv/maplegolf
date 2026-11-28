@@ -116,6 +116,14 @@ Recorded in `24-widescreen-holes.txt`, at 16:9.
 | 24-6 | The wide screen wipes stop just short of the screen's edges               | open, parked |
 | 24-7 | The transition with Toad's outline, going to a new hole, is still 4:3       | open, parked |
 
+## Session 25: water
+
+Recorded in `25-water.txt`, at 16:9.
+
+| ID   | Note                                                                       | Status |
+|------|----------------------------------------------------------------------------|--------|
+| 25-1 | Aiming over water, the water draws over the bank in front of it; the free camera and the shot are right | fixed; the aiming view clears the depth, copies the saved frame's depth back in, then draws the water live, and the port's pass cleared the depth after the copy; a clear that waits now writes before a later copy; and the frames drawn between the game's skipped the copy, which goes into the depth image's memory, so they now take in its depth |
+
 ## Found by replays and comparisons
 
 Not noted while playing, but seen in the port's own runs.

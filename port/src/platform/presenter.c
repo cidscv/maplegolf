@@ -356,7 +356,7 @@ void PresentTween(
     }
 }
 
-bool SaveRenderedImage(const void *framebuffer, const char *path) {
+bool SaveRenderedImage(const void *framebuffer, int tween, const char *path) {
     uint16_t width = 0;
     uint16_t height = 0;
     GfxTarget *target;
@@ -369,7 +369,7 @@ bool SaveRenderedImage(const void *framebuffer, const char *path) {
         return false;
     }
 
-    target = LockShownTarget(framebuffer, &width, &height);
+    target = LockShownTween(framebuffer, tween, &width, &height);
     if (target == NULL) {
         UnlockShownTarget();
         return SaveScreenImage(framebuffer, path);

@@ -89,8 +89,9 @@ void PresentTween(
 bool SaveScreenImage(const void *framebuffer, const char *path);
 
 // Writes the frame buffer at framebuffer as the renderer drew it, at its
-// resolution, to a PNG file at path; or where the CPU drew it last, as
+// resolution, to a PNG file at path: the frame itself for a tween of -1,
+// or else that tween before it; or where the CPU drew it last, as
 // SaveScreenImage does. The game must be halted. Returns whether it could.
-bool SaveRenderedImage(const void *framebuffer, const char *path);
+bool SaveRenderedImage(const void *framebuffer, int tween, const char *path);
 
 #endif

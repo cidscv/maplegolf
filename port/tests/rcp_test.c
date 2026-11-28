@@ -2570,6 +2570,41 @@ static void TestDepthClearCoversCopy(void) {
     EXPECT(pass->clearsDepth && DoesPassCopyNoDepth(pass));
 }
 
+// A clear of the depth image before a copy into it, as the game clears the
+// depth and then copies a saved frame's depth back in, writes first: as a
+// fill in a pass of its own, which the copy follows. Left as the pass's
+// clear, it would come after the pass's copies and wipe them out.
+static void TestCopyAfterClearKeepsCopy(void) {
+    GfxTarget *saved = SaveDepth();
+    const GfxPass *pass;
+    Gfx *gfx = BeginDepthCopyList();
+
+    gDPSetCycleType(gfx++, G_CYC_FILL);
+    gfx = FillDepth(gfx, G_MAXFBZ, 0, 0, IMAGE_WIDTH - 1, IMAGE_HEIGHT - 1);
+    gDPSetCycleType(gfx++, G_CYC_COPY);
+    gfx = LoadRows(gfx, f_CopiedImage, IMAGE_WIDTH, 4, 6);
+    gfx = CopyRows(gfx, 2, 10, 4, 6);
+    pass = DrawOnCopiedDepth(gfx);
+
+    EXPECT(!pass->clearsDepth);
+    EXPECT(pass->copyCount == 1 && f_Gpu.copies[pass->firstCopy].source == saved);
+    EXPECT(pass > f_Gpu.passes);
+    if (pass > f_Gpu.passes) {
+        const GfxPass *fillPass = pass - 1;
+
+        EXPECT(fillPass->depth == pass->depth && fillPass->drawCount == 1);
+        EXPECT(f_Gpu.draws[fillPass->firstDraw].pipelineKey == DEPTH_FILL_KEY);
+        ExpectDepthFillAt(
+            f_Gpu.draws[fillPass->firstDraw].firstVertex,
+            0,
+            0,
+            IMAGE_WIDTH,
+            IMAGE_HEIGHT,
+            1.0f
+        );
+    }
+}
+
 // Fills of part of the depth image and copies into it write in the order
 // that the game made them: a copy after a fill waits for a pass of its own,
 // as a pass's copies come before its draws
@@ -2673,6 +2708,7 @@ int main(void) {
     TestCopyOfStaleDepthCopiesNone();
     TestDepthDrawnAfterCopyCopiesNone();
     TestDepthClearCoversCopy();
+    TestCopyAfterClearKeepsCopy();
     TestDepthWritesKeepTheirOrder();
     TestShutdownReleasesTargets();
     return ReportTestResults("rcp_test");

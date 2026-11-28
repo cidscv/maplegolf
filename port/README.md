@@ -158,6 +158,7 @@ Options on the command line take precedence over the file:
 | `--game-frames N`     | Ends the run at game frame N.                                                                          |
 | `--screenshot PATH`   | Saves the last frame as a PNG image.                                                                   |
 | `--render-screenshot PATH` | Saves the last frame as a PNG image at the resolution that the renderer drew it.                  |
+| `--screenshot-tween N` | With `--render-screenshot`, saves the Nth frame drawn between the last frame and the one before, with `--frame-rate` above 30. |
 | `--gpu-debug`         | Turns on SDL_GPU's debug mode, with the driver's validation.                                           |
 | `--version`           | Prints the version and the git revision that the program was built from, and exits.                    |
 

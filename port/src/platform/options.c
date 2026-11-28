@@ -17,6 +17,7 @@ static void PrintUsage(const char *program) {
         "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--frame-rate N] [--fullscreen] [--save PATH] [--config PATH] "
         "[--gpu-debug] [--headless] "
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
+        "[--screenshot-tween N] "
         "[--input-script PATH] "
         "[--record PATH] [--version] [ROM]",
         program
@@ -44,6 +45,7 @@ bool ParseOptions(int argc, char **argv, Options *options) {
 
     SDL_zerop(options);
     options->frameRate = -1;
+    options->screenshotTween = -1;
     for (i = 1; i < argc; i++) {
         const char *argument = argv[i];
 
@@ -115,6 +117,14 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         }
         else if (SDL_strcmp(argument, "--render-screenshot") == 0 && i + 1 < argc) {
             options->renderedScreenshotPath = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--screenshot-tween") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], 0, CONFIG_TWEEN_MAX - 1, &number)) {
+                SDL_Log("The tween must be from 0 to %d", CONFIG_TWEEN_MAX - 1);
+                return false;
+            }
+
+            options->screenshotTween = (int)number;
         }
         else if (SDL_strcmp(argument, "--input-script") == 0 && i + 1 < argc) {
             options->inputScriptPath = argv[++i];

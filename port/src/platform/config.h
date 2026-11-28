@@ -29,6 +29,8 @@
 #define CONFIG_RESOLUTION_MAX 4320
 // The fastest frame rate to draw at
 #define CONFIG_FRAME_RATE_MAX 360
+// The most frames drawn between two of the game's, as the renderer keeps
+#define CONFIG_TWEEN_MAX 8
 #define CONFIG_VOLUME_MAX 100
 // The window's least and greatest width and height, besides 0
 #define CONFIG_WINDOW_SIZE_MIN 160
