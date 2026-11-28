@@ -17,6 +17,11 @@
 GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth);
 void BackendDestroyTarget(GfxTarget *target);
 
+// Draws the source's picture into the destination, scaled so that their
+// N64 pixels line up, as when the renderer changes its size or aspect;
+// what lies in only one of their margins stays as the destination had it
+void BackendScaleTarget(const GfxTarget *source, GfxTarget *destination);
+
 // Has a depth target cleared to the farthest depth when next drawn with
 void BackendClearDepthLater(GfxTarget *target);
 

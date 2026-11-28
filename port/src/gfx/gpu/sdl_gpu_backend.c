@@ -53,6 +53,7 @@ struct GfxTarget {
     // screen's 3D view reaches into, and its whole width
     uint32_t margin;
     uint32_t pixelWidth;
+    uint32_t pixelHeight;
     bool isDepth;
     bool needsClear; // A new depth target, whose contents are undefined
 };
@@ -741,6 +742,36 @@ void ShutdownGpuBackend(void) {
     SDL_zero(f_Gpu);
 }
 
+void ResizeGpuBackend(uint32_t renderHeight, SDL_GPUSampleCount sampleCount) {
+    const SDL_GPUSampleCount chosen = ChooseSampleCount(sampleCount);
+    int key;
+
+    SDL_assert(renderHeight >= N64_LINES);
+    SDL_WaitForGPUIdle(f_Gpu.device);
+    f_Gpu.renderHeight = renderHeight;
+    f_Gpu.screenPixelWidth = ToTarget(SCREEN_COLUMNS);
+    if (chosen == f_Gpu.sampleCount) {
+        return;
+    }
+
+    // The pipelines draw into targets of the samples they were made for
+    for (key = 0; key < PIPELINE_KEY_COUNT; key++) {
+        SDL_ReleaseGPUGraphicsPipeline(f_Gpu.device, f_Gpu.pipelines[key][0]);
+        SDL_ReleaseGPUGraphicsPipeline(f_Gpu.device, f_Gpu.pipelines[key][1]);
+        f_Gpu.pipelines[key][0] = NULL;
+        f_Gpu.pipelines[key][1] = NULL;
+    }
+
+    SDL_ReleaseGPUGraphicsPipeline(f_Gpu.device, f_Gpu.writePipeline);
+    f_Gpu.writePipeline = NULL;
+    f_Gpu.sampleCount = chosen;
+    if (f_Gpu.sampleCount != SDL_GPU_SAMPLECOUNT_1) {
+        f_Gpu.writePipeline = CreateWritePipeline();
+    }
+
+    PreparePipelines();
+}
+
 uint32_t GpuBackendRenderHeight(void) {
     return f_Gpu.renderHeight;
 }
@@ -788,6 +819,40 @@ static bool IsMultisampled(const GfxTarget *target) {
     return target->resolved != target->texture;
 }
 
+static SDL_GPUCommandBuffer *AcquireCommandBuffer(void);
+static void Submit(SDL_GPUCommandBuffer *commands);
+static SDL_GPUTexture *UseStaging(uint32_t width, uint32_t height);
+
+// Clears a new color target to black. What memory uploads cover, the N64's
+// pixels, they overwrite, but a wide screen's margins beside rows that the
+// game never draws, such as its border's, would otherwise show whatever the
+// GPU's memory held.
+static void ClearNewTarget(GfxTarget *target) {
+    SDL_GPUCommandBuffer *commands = AcquireCommandBuffer();
+    SDL_GPUColorTargetInfo color;
+    SDL_GPURenderPass *render;
+
+    SDL_zero(color);
+    color.texture = target->texture;
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.clear_color.a = 1.0f;
+    if (target->texture != target->resolved) {
+        color.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+        color.resolve_texture = target->resolved;
+    }
+    else {
+        color.store_op = SDL_GPU_STOREOP_STORE;
+    }
+
+    render = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
+    if (render == NULL) {
+        PcFatalError("Can't begin a render pass: %s", SDL_GetError());
+    }
+
+    SDL_EndGPURenderPass(render);
+    Submit(commands);
+}
+
 GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
     GfxTarget *target = SDL_calloc(1, sizeof(*target));
 
@@ -798,6 +863,7 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
     target->width = width;
     target->height = height;
     target->pixelWidth = ToTarget(width);
+    target->pixelHeight = ToTarget(height);
     if (width == SCREEN_COLUMNS) {
         target->pixelWidth = f_Gpu.screenPixelWidth;
         target->margin = (target->pixelWidth - ToTarget(width)) / 2;
@@ -840,7 +906,91 @@ GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth) {
         );
     }
 
+    ClearNewTarget(target);
     return target;
+}
+
+void BackendScaleTarget(const GfxTarget *source, GfxTarget *destination) {
+    // Each target's pixels for one of the N64's, and the N64's columns,
+    // counted from the left of its pixels, that the two have in common
+    const float sourceScale = (float)source->pixelHeight / (float)source->height;
+    const float scale = (float)destination->pixelHeight / (float)destination->height;
+    const float left = SDL_max(
+        -(float)source->margin / sourceScale,
+        -(float)destination->margin / scale
+    );
+    const float right = SDL_min(
+        (float)(source->pixelWidth - source->margin) / sourceScale,
+        (float)(destination->pixelWidth - destination->margin) / scale
+    );
+    const float rows = (float)SDL_min(source->height, destination->height);
+    SDL_GPUCommandBuffer *commands;
+    SDL_GPUBlitInfo blit;
+
+    SDL_assert(!source->isDepth && !destination->isDepth);
+    if (right <= left || rows <= 0.0f) {
+        return;
+    }
+
+    commands = AcquireCommandBuffer();
+    SDL_zero(blit);
+    blit.source.texture = source->resolved;
+    blit.source.x = (Uint32)SDL_lroundf((float)source->margin + (left * sourceScale));
+    blit.source.w = (Uint32)SDL_lroundf((right - left) * sourceScale);
+    blit.source.h = (Uint32)SDL_lroundf(rows * sourceScale);
+    blit.destination.texture = destination->resolved;
+    blit.destination.x = (Uint32)SDL_lroundf((float)destination->margin + (left * scale));
+    blit.destination.w = (Uint32)SDL_lroundf((right - left) * scale);
+    blit.destination.h = (Uint32)SDL_lroundf(rows * scale);
+    blit.load_op = SDL_GPU_LOADOP_LOAD;
+    blit.filter = SDL_GPU_FILTER_LINEAR;
+    SDL_BlitGPUTexture(commands, &blit);
+    if (destination->texture != destination->resolved) {
+        // A multisampled texture can't be blitted into, so the picture goes
+        // through the staging texture, and every sample of each pixel takes
+        // its color, as the write pipeline draws at one pixel for one
+        SDL_GPUTexture *staging = UseStaging(destination->pixelWidth, destination->pixelHeight);
+        SDL_GPUTextureSamplerBinding binding = {staging, f_Gpu.atlasSampler};
+        SDL_GPUColorTargetInfo color;
+        SDL_GPUViewport viewport;
+        SDL_GPURenderPass *render;
+        WritePlacement placement;
+
+        SDL_zero(blit);
+        blit.source.texture = destination->resolved;
+        blit.source.w = destination->pixelWidth;
+        blit.source.h = destination->pixelHeight;
+        blit.destination.texture = staging;
+        blit.destination.w = destination->pixelWidth;
+        blit.destination.h = destination->pixelHeight;
+        blit.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        blit.filter = SDL_GPU_FILTER_NEAREST;
+        SDL_BlitGPUTexture(commands, &blit);
+        SDL_zero(placement);
+        placement.renderHeight = N64_LINES;
+        SDL_PushGPUFragmentUniformData(commands, 0, &placement, sizeof(placement));
+        SDL_zero(color);
+        color.texture = destination->texture;
+        color.load_op = SDL_GPU_LOADOP_DONT_CARE;
+        color.store_op = SDL_GPU_STOREOP_RESOLVE_AND_STORE;
+        color.resolve_texture = destination->resolved;
+        render = SDL_BeginGPURenderPass(commands, &color, 1, NULL);
+        if (render == NULL) {
+            PcFatalError("Can't begin a render pass: %s", SDL_GetError());
+        }
+
+        SDL_zero(viewport);
+        viewport.w = (float)destination->pixelWidth;
+        viewport.h = (float)destination->pixelHeight;
+        viewport.max_depth = 1.0f;
+        SDL_BindGPUGraphicsPipeline(render, f_Gpu.writePipeline);
+        SDL_SetGPUViewport(render, &viewport);
+        SDL_BindGPUFragmentSamplers(render, 0, &binding, 1);
+        SDL_DrawGPUPrimitives(render, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(render);
+    }
+
+    Submit(commands);
 }
 
 void BackendDestroyTarget(GfxTarget *target) {

@@ -22,7 +22,9 @@ struct Menu {
     bool isOpen;
     bool hasChanges;
     MenuSettings settings;
-    MenuSettings started;
+    MenuBindings defaultBindings;
+    // The control that the next key, button or push binds, or -1
+    int capturedControl;
     float scale; // The scale that the style was last sized for
     ImGuiStyle baseStyle;
 };
@@ -114,14 +116,6 @@ bool ChooseFrom(const char *label, const Choice (&choices)[Count], int *value, c
     return isPicked;
 }
 
-// Notes beside a setting that the program applies only when it starts
-void NoteRestart(bool isChanged) {
-    if (isChanged) {
-        ImGui::SameLine();
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "(applies after a restart)");
-    }
-}
-
 // A label in the first column of a settings table, and the second column
 // for its control, which fills it
 void BeginRow(const char *label) {
@@ -143,7 +137,7 @@ bool BeginSettingsTable(const char *id) {
     return true;
 }
 
-void LayOutVideo(MenuSettings *settings, const MenuSettings *started) {
+void LayOutVideo(MenuSettings *settings) {
     bool isChanged = false;
     int resolution = (settings->renderHeight > 0) ? settings->renderHeight :
         (settings->renderScale == 0)              ? 0 :
@@ -168,12 +162,9 @@ void LayOutVideo(MenuSettings *settings, const MenuSettings *started) {
         isChanged = true;
     }
 
-    NoteRestart(settings->renderHeight != started->renderHeight ||
-        settings->renderScale != started->renderScale);
 
     BeginRow("Aspect ratio");
     isChanged |= ChooseFrom("##aspect", ASPECTS, &settings->aspect, "Other");
-    NoteRestart(settings->aspect != started->aspect);
 
     BeginRow("Frame rate");
     char rate[32];
@@ -185,15 +176,12 @@ void LayOutVideo(MenuSettings *settings, const MenuSettings *started) {
 
     BeginRow("Antialiasing");
     isChanged |= ChooseFrom("##antialiasing", ANTIALIASING, &settings->antialiasing, "Other");
-    NoteRestart(settings->antialiasing != started->antialiasing);
 
     BeginRow("Presenting");
     isChanged |= ChooseFrom("##present", PRESENTS, &settings->present, "Other");
-    NoteRestart(settings->present != started->present);
 
     BeginRow("Fitting the window");
     isChanged |= ChooseFrom("##fit", FITS, &settings->fit, "Other");
-    NoteRestart(settings->fit != started->fit);
 
     ImGui::EndTable();
     f_Menu.hasChanges |= isChanged;
@@ -219,13 +207,263 @@ void LayOutGeneral(MenuSettings *settings) {
     ImGui::EndTable();
 }
 
-void LayOutControls(void) {
+// The N64's controls, in PadControl's order
+const char *const CONTROL_NAMES[MENU_CONTROL_COUNT] = {
+    "A",
+    "B",
+    "Z",
+    "Start",
+    "L",
+    "R",
+    "C Up",
+    "C Down",
+    "C Left",
+    "C Right",
+    "D-pad Up",
+    "D-pad Down",
+    "D-pad Left",
+    "D-pad Right",
+    "Stick Up",
+    "Stick Down",
+    "Stick Left",
+    "Stick Right",
+};
+
+// How far an axis has to go for a push to bind it
+constexpr int CAPTURE_AXIS_THRESHOLD = MENU_AXIS_MAX / 2;
+
+const char *ButtonName(int button) {
+    switch (button) {
+        case SDL_GAMEPAD_BUTTON_SOUTH:
+            return "Pad A (bottom)";
+        case SDL_GAMEPAD_BUTTON_EAST:
+            return "Pad B (right)";
+        case SDL_GAMEPAD_BUTTON_WEST:
+            return "Pad X (left)";
+        case SDL_GAMEPAD_BUTTON_NORTH:
+            return "Pad Y (top)";
+        case SDL_GAMEPAD_BUTTON_BACK:
+            return "Pad Back";
+        case SDL_GAMEPAD_BUTTON_GUIDE:
+            return "Pad Guide";
+        case SDL_GAMEPAD_BUTTON_START:
+            return "Pad Start";
+        case SDL_GAMEPAD_BUTTON_LEFT_STICK:
+            return "Left stick press";
+        case SDL_GAMEPAD_BUTTON_RIGHT_STICK:
+            return "Right stick press";
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+            return "Left shoulder";
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER:
+            return "Right shoulder";
+        case SDL_GAMEPAD_BUTTON_DPAD_UP:
+            return "Pad D-pad Up";
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN:
+            return "Pad D-pad Down";
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT:
+            return "Pad D-pad Left";
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT:
+            return "Pad D-pad Right";
+        default: {
+            const char *name = SDL_GetGamepadStringForButton((SDL_GamepadButton)button);
+
+            return (name != nullptr) ? name : "Pad button";
+        }
+    }
+}
+
+// An axis pushed one way; SDL's sticks go positive rightward and down
+const char *AxisName(int axis, bool isPlus) {
+    switch (axis) {
+        case SDL_GAMEPAD_AXIS_LEFTX:
+            return isPlus ? "Left stick Right" : "Left stick Left";
+        case SDL_GAMEPAD_AXIS_LEFTY:
+            return isPlus ? "Left stick Down" : "Left stick Up";
+        case SDL_GAMEPAD_AXIS_RIGHTX:
+            return isPlus ? "Right stick Right" : "Right stick Left";
+        case SDL_GAMEPAD_AXIS_RIGHTY:
+            return isPlus ? "Right stick Down" : "Right stick Up";
+        case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
+            return "Left trigger";
+        case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
+            return "Right trigger";
+        default:
+            return "Pad axis";
+    }
+}
+
+// A source's name, as the player knows it
+void NameSource(const MenuSource &source, char *name, size_t size) {
+    switch (source.kind) {
+        case MENU_SOURCE_KEY: {
+            const char *key = SDL_GetScancodeName((SDL_Scancode)source.code);
+
+            SDL_snprintf(name, size, "Key %s", (key[0] != '\0') ? key : "?");
+            break;
+        }
+        case MENU_SOURCE_BUTTON:
+            SDL_strlcpy(name, ButtonName(source.code), size);
+            break;
+        case MENU_SOURCE_AXIS_PLUS:
+        case MENU_SOURCE_AXIS_MINUS:
+            SDL_strlcpy(name, AxisName(source.code, source.kind == MENU_SOURCE_AXIS_PLUS), size);
+            break;
+        default:
+            name[0] = '\0';
+            break;
+    }
+}
+
+// Binds a source to the control being captured, after its others, or in
+// place of its last if it has no room; one that it has already stays as is
+void BindCaptured(MenuSource source) {
+    MenuSource *sources = f_Menu.settings.bindings.sources[f_Menu.capturedControl];
+    int i;
+
+    f_Menu.capturedControl = -1;
+    for (i = 0; i < MENU_SOURCES_PER_CONTROL; i++) {
+        if (sources[i].kind == source.kind && sources[i].code == source.code) {
+            return;
+        }
+
+        if (sources[i].kind == MENU_SOURCE_NONE) {
+            break;
+        }
+    }
+
+    sources[SDL_min(i, MENU_SOURCES_PER_CONTROL - 1)] = source;
+    f_Menu.hasChanges = true;
+}
+
+// Takes an event as the source to bind, while one is being captured.
+// Escape cancels. Returns whether it took the event.
+bool CaptureSource(const SDL_Event *event) {
+    MenuSource source = {MENU_SOURCE_NONE, 0};
+
+    switch (event->type) {
+        case SDL_EVENT_KEY_DOWN:
+            if (event->key.repeat) {
+                return true;
+            }
+
+            if (event->key.scancode == SDL_SCANCODE_ESCAPE) {
+                f_Menu.capturedControl = -1;
+                return true;
+            }
+
+            source.kind = MENU_SOURCE_KEY;
+            source.code = (uint16_t)event->key.scancode;
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            source.kind = MENU_SOURCE_BUTTON;
+            source.code = event->gbutton.button;
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (event->gaxis.value > CAPTURE_AXIS_THRESHOLD) {
+                source.kind = MENU_SOURCE_AXIS_PLUS;
+            }
+            else if (event->gaxis.value < -CAPTURE_AXIS_THRESHOLD) {
+                source.kind = MENU_SOURCE_AXIS_MINUS;
+            }
+            else {
+                return true;
+            }
+
+            source.code = event->gaxis.axis;
+            break;
+        case SDL_EVENT_KEY_UP:
+        case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            return true;
+        default:
+            return false;
+    }
+
+    BindCaptured(source);
+    return true;
+}
+
+void LayOutControls(MenuSettings *settings) {
+    MenuBindings *bindings = &settings->bindings;
+    int deadZone = (bindings->deadZone * 100 + (MENU_AXIS_MAX / 2)) / MENU_AXIS_MAX;
+    int control;
+
     ImGui::TextWrapped(
-        "Rebinding the controls is coming in a later update. For now, the "
-        "bindings are in the settings file, config.ini."
+        "The keyboard and the first controller play player 1. Add binds the next key, "
+        "button or push of a stick or trigger; Escape cancels."
     );
     ImGui::Spacing();
-    ImGui::TextWrapped("F1, or a controller's Back and Start together, opens and closes this menu.");
+    if (ImGui::BeginTable("controls", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.22f);
+        ImGui::TableSetupColumn("Bound to", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+        ImGui::TableSetupColumn("Change", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+        for (control = 0; control < MENU_CONTROL_COUNT; control++) {
+            MenuSource *sources = bindings->sources[control];
+            char text[256] = "";
+            int i;
+
+            ImGui::PushID(control);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(CONTROL_NAMES[control]);
+            ImGui::TableNextColumn();
+            if (f_Menu.capturedControl == control) {
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press a key or button...");
+            }
+            else {
+                for (i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE; i++) {
+                    char name[64];
+
+                    NameSource(sources[i], name, sizeof(name));
+                    if (i != 0) {
+                        SDL_strlcat(text, ", ", sizeof(text));
+                    }
+
+                    SDL_strlcat(text, name, sizeof(text));
+                }
+
+                ImGui::TextWrapped("%s", (text[0] != '\0') ? text : "(none)");
+            }
+
+            ImGui::TableNextColumn();
+            if (ImGui::SmallButton("Add")) {
+                f_Menu.capturedControl = control;
+            }
+
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Clear")) {
+                SDL_zeroa(bindings->sources[control]);
+                f_Menu.hasChanges = true;
+            }
+
+            ImGui::PopID();
+        }
+
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    if (BeginSettingsTable("stick")) {
+        BeginRow("Stick dead zone");
+        // The dead zone stays short of the stick's full throw
+        if (ImGui::SliderInt("##dead zone", &deadZone, 0, 50, "%d%%")) {
+            bindings->deadZone = SDL_min(
+                (deadZone * MENU_AXIS_MAX) / 100,
+                bindings->fullThrow - 1
+            );
+            f_Menu.hasChanges = true;
+        }
+
+        ImGui::EndTable();
+    }
+
+    ImGui::Spacing();
+    if (ImGui::Button("Reset the controls to their defaults")) {
+        *bindings = f_Menu.defaultBindings;
+        f_Menu.capturedControl = -1;
+        f_Menu.hasChanges = true;
+    }
 }
 
 // Sizes the style for the window's height, from the style that it started
@@ -266,7 +504,7 @@ void LayOutMenu(uint32_t width, uint32_t height) {
         if (ImGui::BeginChild("pages", ImVec2(0.0f, -footer))) {
             if (ImGui::BeginTabBar("tabs")) {
                 if (ImGui::BeginTabItem("Video")) {
-                    LayOutVideo(&f_Menu.settings, &f_Menu.started);
+                    LayOutVideo(&f_Menu.settings);
                     ImGui::EndTabItem();
                 }
 
@@ -281,7 +519,7 @@ void LayOutMenu(uint32_t width, uint32_t height) {
                 }
 
                 if (ImGui::BeginTabItem("Controls")) {
-                    LayOutControls();
+                    LayOutControls(&f_Menu.settings);
                     ImGui::EndTabItem();
                 }
 
@@ -358,13 +596,17 @@ void ShutdownSettingsMenu(void) {
     f_Menu.isOpen = false;
 }
 
-void OpenSettingsMenu(const MenuSettings *current, const MenuSettings *started) {
+void SetSettingsMenuDefaultBindings(const MenuBindings *bindings) {
+    f_Menu.defaultBindings = *bindings;
+}
+
+void OpenSettingsMenu(const MenuSettings *current) {
     if (!f_Menu.isReady) {
         return;
     }
 
+    f_Menu.capturedControl = -1;
     f_Menu.settings = *current;
-    f_Menu.started = *started;
     f_Menu.hasChanges = false;
     f_Menu.isOpen = true;
 }
@@ -379,6 +621,11 @@ bool IsSettingsMenuOpen(void) {
 
 void HandleSettingsMenuEvent(const SDL_Event *event) {
     if (!f_Menu.isOpen) {
+        return;
+    }
+
+    // While a control waits for its binding, the input is the binding
+    if (f_Menu.capturedControl >= 0 && CaptureSource(event)) {
         return;
     }
 

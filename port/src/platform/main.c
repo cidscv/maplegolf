@@ -96,11 +96,6 @@ static Config f_Config;
 static char *f_ConfigPath; // Where the settings came from, or NULL
 static bool f_StartsFullscreen;
 static bool f_IsUnfocused; // Since another window took the focus
-// The settings as the program took them when it started, which the menu
-// marks where they've changed since, as those apply only at a start
-static MenuSettings f_StartedSettings;
-
-static void DescribeSettings(const Config *config, MenuSettings *settings);
 
 // --- What the game asks of the platform ---
 
@@ -401,15 +396,20 @@ static void ChooseScreenAspect(AspectChoice choice, uint32_t *width, uint32_t *h
 
 // The height that the renderer draws at: the one that the player chose,
 // either as a height or as a multiple of the N64's, or else the display's
-static uint32_t RenderHeightOf(const Options *options, ScreenFit fit) {
-    int height = options->renderHeight;
+// The height to render at, from a height in pixels, else a scale, else the
+// display's
+static uint32_t RenderHeightFrom(int renderScale, int renderHeight, ScreenFit fit) {
+    int height = renderHeight;
 
     if (height == 0) {
-        height = (options->renderScale > 0) ? options->renderScale * SCREEN_HEIGHT :
-                                              ChooseRenderHeight(fit);
+        height = (renderScale > 0) ? renderScale * SCREEN_HEIGHT : ChooseRenderHeight(fit);
     }
 
     return (uint32_t)SDL_clamp(height, CONFIG_RESOLUTION_MIN, CONFIG_RESOLUTION_MAX);
+}
+
+static uint32_t RenderHeightOf(const Options *options, ScreenFit fit) {
+    return RenderHeightFrom(options->renderScale, options->renderHeight, fit);
 }
 
 // The save goes to the --save file, or else to the player's own, in the
@@ -534,11 +534,22 @@ static SDL_GPUSampleCount SampleCountOf(AntialiasingChoice choice) {
 }
 
 static void ChooseFrameRate(const Options *options);
+static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu);
+
+// Widens the screen to the aspect: the renderer's margins, and how far the
+// game draws into them
+static void UseScreenAspect(AspectChoice aspect) {
+    uint32_t aspectWidth;
+    uint32_t aspectHeight;
+
+    ChooseScreenAspect(aspect, &aspectWidth, &aspectHeight);
+    SetGpuBackendScreenAspect(aspectWidth, aspectHeight);
+    g_ScreenWidening = SDL_max(1.0f, ((float)aspectWidth * 3.0f) / ((float)aspectHeight * 4.0f));
+    SetRspScreenWidening(g_ScreenWidening);
+}
 
 static bool OpenWindow(const Options *options) {
     uint32_t renderHeight;
-    uint32_t aspectWidth;
-    uint32_t aspectHeight;
 
     f_Device = CreateGpuDevice(options->isGpuDebug);
     if (f_Device == NULL) {
@@ -566,10 +577,7 @@ static bool OpenWindow(const Options *options) {
 
     renderHeight = RenderHeightOf(options, ScreenFitOf(f_Config.fit));
     InitGpuBackend(f_Device, renderHeight, SampleCountOf(f_Config.antialiasing));
-    ChooseScreenAspect(options->aspect, &aspectWidth, &aspectHeight);
-    SetGpuBackendScreenAspect(aspectWidth, aspectHeight);
-    g_ScreenWidening = SDL_max(1.0f, ((float)aspectWidth * 3.0f) / ((float)aspectHeight * 4.0f));
-    SetRspScreenWidening(g_ScreenWidening);
+    UseScreenAspect(options->aspect);
     // SDL_GPUSampleCount counts up from one sample in powers of two
     SDL_Log(
         "Drawing with %s at %ux%u, %d sample(s) a pixel",
@@ -591,8 +599,13 @@ static bool OpenWindow(const Options *options) {
             f_Config.frameRate = options->frameRate;
         }
 
-        DescribeSettings(&f_Config, &f_StartedSettings);
         if (InitSettingsMenu(f_Window, f_Device)) {
+            PadBindings defaults;
+            MenuBindings menuDefaults;
+
+            SetDefaultPadBindings(&defaults);
+            DescribeBindings(&defaults, &menuDefaults);
+            SetSettingsMenuDefaultBindings(&menuDefaults);
             SetPresentOverlay(DrawSettingsMenu);
         }
         else {
@@ -744,6 +757,20 @@ SDL_COMPILE_TIME_ASSERT(menu_present, PRESENT_IMMEDIATE == 2);
 SDL_COMPILE_TIME_ASSERT(menu_fit, FIT_STRETCH == 2);
 SDL_COMPILE_TIME_ASSERT(menu_aspect, ASPECT_4_3 == 0 && ASPECT_16_10 == 1 && ASPECT_16_9 == 2 && ASPECT_21_9 == 3 && ASPECT_AUTO == 4);
 
+// The menu's bindings are laid out as PadBindings' sources
+SDL_COMPILE_TIME_ASSERT(menu_controls, MENU_CONTROL_COUNT == PAD_CONTROL_COUNT);
+SDL_COMPILE_TIME_ASSERT(menu_sources, MENU_SOURCES_PER_CONTROL == PAD_SOURCES_PER_CONTROL);
+SDL_COMPILE_TIME_ASSERT(menu_source_size, sizeof(MenuSource) == sizeof(PadSource));
+SDL_COMPILE_TIME_ASSERT(menu_source_kinds, MENU_SOURCE_KEY == PAD_SOURCE_KEY && MENU_SOURCE_BUTTON == PAD_SOURCE_BUTTON && MENU_SOURCE_AXIS_PLUS == PAD_SOURCE_AXIS_PLUS && MENU_SOURCE_AXIS_MINUS == PAD_SOURCE_AXIS_MINUS);
+SDL_COMPILE_TIME_ASSERT(menu_axis_max, MENU_AXIS_MAX == PAD_AXIS_MAX);
+
+static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu) {
+    SDL_memcpy(menu->sources, bindings->sources, sizeof(menu->sources));
+    menu->deadZone = bindings->stick.deadZone;
+    menu->fullThrow = bindings->stick.fullThrow;
+    menu->range = bindings->stick.range;
+}
+
 // The settings that the menu shows, from config, with the window's own
 // fullscreen, which F11 may have changed
 static void DescribeSettings(const Config *config, MenuSettings *settings) {
@@ -762,13 +789,14 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
 
     settings->pausesWhenUnfocused = config->pausesWhenUnfocused;
     settings->volume = config->volume;
+    DescribeBindings(&config->bindings, &settings->bindings);
 }
 
 static void OpenMenu(void) {
     MenuSettings current;
 
     DescribeSettings(&f_Config, &current);
-    OpenSettingsMenu(&current, &f_StartedSettings);
+    OpenSettingsMenu(&current);
 }
 
 // Whether a controller's button, just pressed, makes Back and Start
@@ -922,10 +950,45 @@ static void WaitWhileUnfocused(void) {
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
 }
 
+// Draws at the settings' size, samples and aspect from the next frame. The
+// render targets go, their drawing kept in memory, and come again at the
+// new size; the game, paused for the menu, has to finish first.
+static void ResizeRenderer(bool isResized) {
+    while (!PcWaitForIdleCpu(LOCKSTEP_SLICE_MS)) {
+        SDL_Log("Waiting for the game to finish its frame");
+    }
+
+    SuspendRdpTargets();
+    if (isResized) {
+        const uint32_t height =
+            RenderHeightFrom(f_Config.renderScale, f_Config.renderHeight, ScreenFitOf(f_Config.fit));
+
+        ResizeGpuBackend(height, SampleCountOf(f_Config.antialiasing));
+        SDL_Log(
+            "Drawing at %ux%u, %d sample(s) a pixel",
+            GpuBackendScreenPixelWidth(),
+            height,
+            1 << (int)GpuBackendSampleCount()
+        );
+    }
+    else {
+        ResizeGpuBackend(GpuBackendRenderHeight(), GpuBackendSampleCount());
+    }
+
+    UseScreenAspect(f_Config.aspect);
+    ResumeRdpTargets();
+}
+
 // Puts the settings that the menu changed into effect, where they can be
 // while the program runs, and into the settings to save
 static void ApplyMenuSettings(const MenuSettings *settings) {
     const bool isFullscreen = (SDL_GetWindowFlags(f_Window) & SDL_WINDOW_FULLSCREEN) != 0;
+    const bool isResized = settings->renderScale != f_Config.renderScale ||
+        settings->renderHeight != f_Config.renderHeight ||
+        settings->antialiasing != (int)f_Config.antialiasing ||
+        settings->fit != (int)f_Config.fit;
+    const bool isWidened = isResized || settings->aspect != (int)f_Config.aspect;
+    const bool isPresentChanged = settings->present != (int)f_Config.present;
 
     f_Config.renderScale = settings->renderScale;
     f_Config.renderHeight = settings->renderHeight;
@@ -945,7 +1008,27 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
 
     f_Config.pausesWhenUnfocused = settings->pausesWhenUnfocused;
     f_Config.volume = SDL_clamp(settings->volume, 0, CONFIG_VOLUME_MAX);
+    {
+        PadBindings bindings = f_Config.bindings;
+
+        SDL_memcpy(bindings.sources, settings->bindings.sources, sizeof(bindings.sources));
+        bindings.stick.deadZone = settings->bindings.deadZone;
+        bindings.stick.fullThrow = settings->bindings.fullThrow;
+        bindings.stick.range = settings->bindings.range;
+        if (IsStickShapeValid(&bindings.stick)) {
+            f_Config.bindings = bindings;
+            SetPadBindings(&f_Config.bindings);
+        }
+    }
     SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
+    if (isPresentChanged) {
+        SetPresenterMode(PresentModeOf(f_Config.present));
+    }
+
+    SetPresenterFit(ScreenFitOf(f_Config.fit));
+    if (isWidened) {
+        ResizeRenderer(isResized);
+    }
 }
 
 // While the settings menu is open, no retraces come, so the game and its

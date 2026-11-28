@@ -126,14 +126,42 @@ void SetPresentOverlay(PresentOverlay overlay) {
     f_Overlay = overlay;
 }
 
+// Presents as wanted, or as near as the display allows
+static void SetSwapchainPresentMode(SDL_GPUPresentMode wanted) {
+    const SDL_GPUPresentMode mode = PickPresentMode(
+        wanted,
+        SDL_WindowSupportsGPUPresentMode(f_Device, f_Window, SDL_GPU_PRESENTMODE_MAILBOX),
+        SDL_WindowSupportsGPUPresentMode(f_Device, f_Window, SDL_GPU_PRESENTMODE_IMMEDIATE)
+    );
+
+    if (mode != wanted) {
+        SDL_Log(
+            "The display can't present as asked; presenting %s instead",
+            (mode == SDL_GPU_PRESENTMODE_MAILBOX) ? "by mailbox" : "with vsync"
+        );
+    }
+
+    if (!SDL_SetGPUSwapchainParameters(f_Device, f_Window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode)) {
+        SDL_Log("Can't set the swapchain up: %s", SDL_GetError());
+    }
+}
+
+void SetPresenterMode(SDL_GPUPresentMode wanted) {
+    SDL_assert(f_Device != NULL);
+    SDL_WaitForGPUSwapchain(f_Device, f_Window);
+    SetSwapchainPresentMode(wanted);
+}
+
+void SetPresenterFit(ScreenFit fit) {
+    f_Fit = fit;
+}
+
 bool InitPresenter(
     SDL_GPUDevice *device,
     SDL_Window *window,
     SDL_GPUPresentMode wanted,
     ScreenFit fit
 ) {
-    SDL_GPUPresentMode mode;
-
     SDL_GPUTextureCreateInfo texture;
     SDL_GPUTransferBufferCreateInfo upload;
 
@@ -146,21 +174,7 @@ bool InitPresenter(
         return false;
     }
 
-    mode = PickPresentMode(
-        wanted,
-        SDL_WindowSupportsGPUPresentMode(device, window, SDL_GPU_PRESENTMODE_MAILBOX),
-        SDL_WindowSupportsGPUPresentMode(device, window, SDL_GPU_PRESENTMODE_IMMEDIATE)
-    );
-    if (mode != wanted) {
-        SDL_Log(
-            "The display can't present as asked; presenting %s instead",
-            (mode == SDL_GPU_PRESENTMODE_MAILBOX) ? "by mailbox" : "with vsync"
-        );
-    }
-
-    if (!SDL_SetGPUSwapchainParameters(device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode)) {
-        SDL_Log("Can't set the swapchain up: %s", SDL_GetError());
-    }
+    SetSwapchainPresentMode(wanted);
 
     SDL_zero(texture);
     texture.type = SDL_GPU_TEXTURETYPE_2D;

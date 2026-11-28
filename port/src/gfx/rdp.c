@@ -178,6 +178,21 @@ void InitRdp(void) {
     f_Rdp.isMaterialDirty = true;
 }
 
+static void InvalidateSamplers(void);
+
+void SuspendRdpTargets(void) {
+    FlushRdpFrame();
+    ReleaseColorImageTargets();
+    f_Rdp.colorImage = NULL;
+    f_Rdp.materialTarget = NULL;
+    InvalidateSamplers();
+}
+
+void ResumeRdpTargets(void) {
+    RemakeColorImageTargets();
+    FlushRdpFrame();
+}
+
 void ShutdownRdp(void) {
     FlushRdpFrame();
     ReleaseColorImages();

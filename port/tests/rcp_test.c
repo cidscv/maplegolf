@@ -96,6 +96,11 @@ void BackendCopyTarget(GfxTarget *source, GfxTarget *destination, uint32_t width
     (void)height;
 }
 
+void BackendScaleTarget(const GfxTarget *source, GfxTarget *destination) {
+    (void)source;
+    (void)destination;
+}
+
 void BackendExecuteFrame(const GfxFrame *frame) {
     f_Gpu.vertexCount = SDL_min(frame->vertexCount, CAPTURE_VERTEX_MAX);
     SDL_memcpy(f_Gpu.vertices, frame->vertices, f_Gpu.vertexCount * sizeof(GfxVertex));

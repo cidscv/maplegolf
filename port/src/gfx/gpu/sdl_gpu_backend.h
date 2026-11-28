@@ -80,6 +80,11 @@ SDL_GPUSampleCount GpuBackendSampleCount(void);
 // after it; 4:3 until then.
 void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight);
 
+// Draws at another height, with another number of samples a pixel, once
+// no render target remains (see RebuildRdpTargets); the screen's aspect
+// is then 4:3 until set again
+void ResizeGpuBackend(uint32_t renderHeight, SDL_GPUSampleCount sampleCount);
+
 // The width of the N64's screen's targets in the host's pixels, margins
 // and all
 uint32_t GpuBackendScreenPixelWidth(void);

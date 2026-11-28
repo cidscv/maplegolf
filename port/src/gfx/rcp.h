@@ -61,6 +61,12 @@ void InitRdp(void);
 // Sends what the frame holds and releases the GPU's targets, before the
 // backend shuts down
 void ShutdownRdp(void);
+
+// Lets go of every render target, their drawing kept in memory, for the
+// backend to change its size or samples, and then makes them again at its
+// new size. The game must be idle, and nothing draw between the two.
+void SuspendRdpTargets(void);
+void ResumeRdpTargets(void);
 void ResetRdpForTask(void);
 
 // Replays the next task into a frame shown between two of the game's: its

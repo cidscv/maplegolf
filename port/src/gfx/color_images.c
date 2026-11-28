@@ -29,6 +29,9 @@ struct ColorImage {
     uint64_t lastUse;
     uint64_t unwrittenTask; // The task in which memory last matched memoryHash
     GfxTarget *target;
+    // The target that the backend drew before it changed its size, which
+    // the new one takes its picture from
+    GfxTarget *resizedTarget;
     // The frames shown between this frame and the last, which the renderer
     // drew from the same display list, tweenCount of them ready; and the
     // depth that it drew them with
@@ -224,6 +227,62 @@ bool IsColorImageCurrent(const uint8_t *address, uint16_t width, uint16_t height
     return image != NULL &&
         image->targetHeight >= height &&
         HashImageMemory(image) == image->memoryHash;
+}
+
+static void SyncImageToMemory(ColorImage *image);
+
+static void UploadMemory(ColorImage *image);
+
+void ReleaseColorImageTargets(void) {
+    int i;
+
+    SDL_LockMutex(f_Lock);
+    for (i = 0; i < COLOR_IMAGE_COUNT_MAX; i++) {
+        ColorImage *image = &f_ColorImages[i];
+
+        if (image->address != NULL && image->target != NULL) {
+            if (image->isMemoryBehind) {
+                SyncImageToMemory(image);
+            }
+
+            image->resizedTarget = image->target;
+            image->target = NULL;
+        }
+
+        ReleaseTweens(image);
+    }
+
+    for (i = 0; i < DEPTH_IMAGE_COUNT_MAX; i++) {
+        BackendDestroyTarget(f_DepthImages[i].target);
+    }
+
+    SDL_zeroa(f_DepthImages);
+    SDL_UnlockMutex(f_Lock);
+}
+
+void RemakeColorImageTargets(void) {
+    int i;
+
+    SDL_LockMutex(f_Lock);
+    for (i = 0; i < COLOR_IMAGE_COUNT_MAX; i++) {
+        ColorImage *image = &f_ColorImages[i];
+
+        if (image->address != NULL && image->target == NULL) {
+            image->target = BackendCreateTarget(image->width, image->targetHeight, false);
+            if (image->resizedTarget != NULL) {
+                // The picture at the old size keeps what memory's N64
+                // pixels lack: its detail, and a wide screen's margins
+                BackendScaleTarget(image->resizedTarget, image->target);
+                BackendDestroyTarget(image->resizedTarget);
+                image->resizedTarget = NULL;
+            }
+            else {
+                UploadMemory(image);
+            }
+        }
+    }
+
+    SDL_UnlockMutex(f_Lock);
 }
 
 static void DownloadTarget(ColorImage *image) {

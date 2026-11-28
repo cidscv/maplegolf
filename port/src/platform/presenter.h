@@ -70,6 +70,10 @@ typedef void (*PresentOverlay)(
 );
 void SetPresentOverlay(PresentOverlay overlay);
 
+// Change how the presenter shows frames, while it runs
+void SetPresenterMode(SDL_GPUPresentMode wanted);
+void SetPresenterFit(ScreenFit fit);
+
 bool InitPresenter(
     SDL_GPUDevice *device,
     SDL_Window *window,

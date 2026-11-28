@@ -16,6 +16,31 @@
 extern "C" {
 #endif
 
+// The controls' bindings, laid out as the platform's PadBindings: for each
+// of the N64's controls, in PadControl's order, its sources, each a
+// PadSourceKind and its SDL code, with the unused ones of kind 0 last; and
+// the stick's dead zone, full throw and range
+#define MENU_CONTROL_COUNT 18
+#define MENU_SOURCES_PER_CONTROL 4
+#define MENU_SOURCE_NONE 0
+#define MENU_SOURCE_KEY 1
+#define MENU_SOURCE_BUTTON 2
+#define MENU_SOURCE_AXIS_PLUS 3
+#define MENU_SOURCE_AXIS_MINUS 4
+#define MENU_AXIS_MAX 32767
+
+typedef struct MenuSource {
+    uint16_t kind;
+    uint16_t code;
+} MenuSource;
+
+typedef struct MenuBindings {
+    MenuSource sources[MENU_CONTROL_COUNT][MENU_SOURCES_PER_CONTROL];
+    int deadZone;
+    int fullThrow;
+    int range;
+} MenuBindings;
+
 // The choices, numbered as the platform's Config numbers its own
 typedef struct MenuSettings {
     int renderScale; // 0 to fit the display, or a multiple of the N64's lines
@@ -28,16 +53,19 @@ typedef struct MenuSettings {
     bool isFullscreen;
     bool pausesWhenUnfocused;
     int volume; // From 0 to 100
+    MenuBindings bindings;
 } MenuSettings;
 
 // Sets ImGui up to draw on the window's images. Returns false if it can't,
 // which leaves the game without the menu.
 bool InitSettingsMenu(SDL_Window *window, SDL_GPUDevice *device);
+
+// The bindings that the Controls page's reset puts back
+void SetSettingsMenuDefaultBindings(const MenuBindings *bindings);
 void ShutdownSettingsMenu(void);
 
-// Opens the menu on the settings in effect. Those that the program took
-// when it started, and applies only then, are marked where they differ.
-void OpenSettingsMenu(const MenuSettings *current, const MenuSettings *started);
+// Opens the menu on the settings in effect
+void OpenSettingsMenu(const MenuSettings *current);
 void CloseSettingsMenu(void);
 bool IsSettingsMenuOpen(void);
 

@@ -25,6 +25,14 @@ void InitColorImages(void);
 // before the GPU goes away
 void ReleaseColorImages(void);
 
+// Brings memory up to date with every image's drawing and sets their
+// targets aside, and releases the depth images, for the backend to change
+// its size; then makes each image's target again, at the backend's new
+// size, with the old one's picture scaled into it. Nothing may draw
+// between the two.
+void ReleaseColorImageTargets(void);
+void RemakeColorImageTargets(void);
+
 // The image that the RDP draws into at address, of the G_IM_SIZ_* size,
 // holding at least height rows of memory: found, made, or grown. A new
 // image's target has room for targetHeight rows, so that it can grow to
