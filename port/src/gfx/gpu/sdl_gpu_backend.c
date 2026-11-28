@@ -1135,9 +1135,17 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
             SDL_Rect scissor;
 
             // A scissor at the image's sides reaches into its margins
-            scissor.x = (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.left);
+            if (draw->scissor.keepsToImage) {
+                scissor.x = (int)TargetX(pass->target, (uint32_t)draw->scissor.left);
+                scissor.w = (int)TargetX(pass->target, (uint32_t)draw->scissor.right) - scissor.x;
+            }
+            else {
+                scissor.x = (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.left);
+                scissor.w =
+                    (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.right) - scissor.x;
+            }
+
             scissor.y = (int)ToTarget((uint32_t)draw->scissor.top);
-            scissor.w = (int)TargetEdgeX(pass->target, (uint32_t)draw->scissor.right) - scissor.x;
             scissor.h = (int)ToTarget((uint32_t)draw->scissor.bottom) - scissor.y;
             SDL_SetGPUScissor(render, &scissor);
             boundScissor = draw->scissor;

@@ -44,6 +44,9 @@
 #define PRIMITIVE_DEPTH_MASK 0x7FFF
 #define PRIMITIVE_DEPTH_FAR (G_MAXZ * 32.0f)
 
+// The width of the N64's screen, whose images take a wide screen's margins
+#define SCREEN_COLUMNS 320
+
 // The cycle types, as othermode's field holds them
 #define CYCLE_TWO 1
 #define CYCLE_COPY 2
@@ -162,17 +165,41 @@ void ShutdownRdp(void) {
 
 // Whether texture rectangles across the screen repeat into the margins
 static bool f_RepeatsIntoMargins;
+// The side that the HUD keeps to: -1 left, 1 right, 0 neither
+static int f_HudAnchor;
+// Whether drawing keeps to the N64's pixels on a wide screen
+static bool f_KeepsToImage;
 
 void ResetRdpForTask(void) {
     // A task starts with no color image of its own, but the RDP's other
     // state carries over from the last, as on the N64
     f_Rdp.colorImage = NULL;
     f_RepeatsIntoMargins = false;
+    f_HudAnchor = 0;
+    f_KeepsToImage = false;
     BeginColorImagesTask();
 }
 
 void SetRdpRepeatsIntoMargins(bool repeats) {
     f_RepeatsIntoMargins = repeats;
+}
+
+void SetRdpHudAnchor(int side) {
+    f_HudAnchor = side;
+}
+
+void SetRdpKeepsToImage(bool keepsToImage) {
+    f_KeepsToImage = keepsToImage;
+}
+
+// How far the HUD drawn now moves on the screen, in the N64's pixels: as
+// wide as a margin, toward its side, on a screen of the N64's width
+static float HudShift(void) {
+    if (f_HudAnchor == 0 || f_Rdp.colorImageWidth != SCREEN_COLUMNS) {
+        return 0.0f;
+    }
+
+    return (float)f_HudAnchor * ((float)SCREEN_COLUMNS / 2.0f) * (RspScreenWidening() - 1.0f);
 }
 
 void InvalidateRdpMaterial(void) {
@@ -1097,6 +1124,8 @@ static GfxVertex *BeginPrimitive(
 ) {
     GfxRect scissor = f_Rdp.scissor;
 
+    scissor.keepsToImage = f_KeepsToImage;
+
     if (!HasRoomForPrimitive(vertexCount)) {
         FlushRdpFrame();
     }
@@ -1174,6 +1203,7 @@ void DrawRdpTriangle(
     GfxVertex *vertices;
     float xScale;
     float yScale;
+    float shift;
     int i;
 
     vertices = BeginPrimitive(
@@ -1190,12 +1220,13 @@ void DrawRdpTriangle(
 
     xScale = 2.0f / (float)ColorImageWidth(f_Rdp.colorImage);
     yScale = 2.0f / (float)ColorImageTargetHeight(f_Rdp.colorImage);
+    shift = HudShift();
     for (i = 0; i < 3; i++) {
         const RspVertex *corner = corners[i];
         GfxVertex *vertex = &vertices[i];
         float w = corner->screen[3];
 
-        vertex->position[0] = (corner->screen[0] * xScale) - w;
+        vertex->position[0] = ((corner->screen[0] + (shift * w)) * xScale) - w;
         vertex->position[1] = w - (corner->screen[1] * yScale);
         vertex->position[2] = usesPrimitiveDepth ? PrimitiveDepth() * w : corner->screen[2];
         vertex->position[3] = w;
@@ -1441,6 +1472,15 @@ static void FillDepthImage(const Rectangle *rectangle) {
 // The columns that the game leaves black at each side of its 3D view
 #define SCREEN_BORDER_COLUMNS 8.0f
 
+// Moves HUD that keeps to a side out to it, once it has been cut to the
+// game's scissor, as the N64's screen would show it
+static void ShiftHudRectangle(Rectangle *rectangle) {
+    const float shift = HudShift();
+
+    rectangle->left += shift;
+    rectangle->right += shift;
+}
+
 // The sides of the game's own scissor within the image. On a wide screen,
 // the GPU's scissor reaches into the margins wherever the game's comes
 // within the border, for the 3D view; a rectangle that doesn't span the
@@ -1499,10 +1539,12 @@ static void DrawRdpFillRectangle(uint32_t w0, uint32_t w1) {
         }
 
         ReachIntoMargins(&rectangle);
+        ShiftHudRectangle(&rectangle);
         StoreRectangle(&rectangle, 0, MATERIAL_KIND_FILL, FillColorForImage());
     }
     else {
         ReachIntoMargins(&rectangle);
+        ShiftHudRectangle(&rectangle);
         StoreRectangle(&rectangle, 0, MATERIAL_KIND_COMBINED, 0);
     }
 }
@@ -1725,6 +1767,8 @@ void DrawRdpTextureRectangle(
     else {
         FitTextureRectangleToScreen(&rectangle, tileIndex, false, &s, sStep);
     }
+
+    ShiftHudRectangle(&rectangle);
 
     width = rectangle.right - rectangle.left;
     height = rectangle.bottom - rectangle.top;

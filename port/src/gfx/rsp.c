@@ -359,13 +359,17 @@ static void MoveWord(uint32_t w0, uintptr_t w1) {
 // must pass to be off it. It outlasts the RSP's resets.
 static float f_ScreenWidening = 1.0f;
 
+// Whether the screen draws at the N64's 4:3 for now, between the game's
+// narrow and wide tags, whatever its width
+static bool f_IsNarrow;
+
 void SetRspScreenWidening(float widening) {
     SDL_assert(widening >= 1.0f);
     f_ScreenWidening = widening;
 }
 
 float RspScreenWidening(void) {
-    return f_ScreenWidening;
+    return f_IsNarrow ? 1.0f : f_ScreenWidening;
 }
 
 static float FindPlaneDistance(const float clip[4], ClipPlane plane) {
@@ -381,11 +385,11 @@ static float FindPlaneDistance(const float clip[4], ClipPlane plane) {
         // The sides move out with a wide screen's, as the game sets a ratio
         // of 1 to clip the ground at the screen's edges
         case CLIP_PLANE_RIGHT:
-            return (f_Rsp.clipRatios[plane] * f_ScreenWidening * w) - clip[0];
+            return (f_Rsp.clipRatios[plane] * RspScreenWidening() * w) - clip[0];
         case CLIP_PLANE_BOTTOM:
             return clip[1] + (f_Rsp.clipRatios[plane] * w);
         case CLIP_PLANE_LEFT:
-            return clip[0] + (f_Rsp.clipRatios[plane] * f_ScreenWidening * w);
+            return clip[0] + (f_Rsp.clipRatios[plane] * RspScreenWidening() * w);
         default:
             SDL_assert(!"Unknown clipping plane");
             return 0.0f;
@@ -410,8 +414,8 @@ static uint16_t ClipFlags(const float clip[4]) {
     float w = clip[3];
     int plane;
 
-    flags |= clip[0] < -w * f_ScreenWidening ? CLIP_LEFT : 0;
-    flags |= clip[0] > w * f_ScreenWidening ? CLIP_RIGHT : 0;
+    flags |= clip[0] < -w * RspScreenWidening() ? CLIP_LEFT : 0;
+    flags |= clip[0] > w * RspScreenWidening() ? CLIP_RIGHT : 0;
     flags |= clip[1] > w ? CLIP_TOP : 0;
     flags |= clip[1] < -w ? CLIP_BOTTOM : 0;
     for (plane = 0; plane < CLIP_PLANE_COUNT; plane++) {
@@ -888,6 +892,7 @@ void RunRspTask(const Gfx *displayList) {
 
     ResetRsp();
     ResetRdpForTask();
+    f_IsNarrow = false;
     stack[0] = OpenDisplayList(displayList);
     while (depth >= 0 && commandBudget-- != 0) {
         DisplayList *list = &stack[depth];
@@ -993,6 +998,19 @@ void RunRspTask(const Gfx *displayList) {
                 }
                 else if ((uint32_t)w1 == PC_GFX_TAG_REPEAT_END) {
                     SetRdpRepeatsIntoMargins(false);
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_HUD_LEFT) {
+                    SetRdpHudAnchor(-1);
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_HUD_RIGHT) {
+                    SetRdpHudAnchor(1);
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_HUD_NONE) {
+                    SetRdpHudAnchor(0);
+                }
+                else if ((uint32_t)w1 == PC_GFX_TAG_NARROW || (uint32_t)w1 == PC_GFX_TAG_WIDE) {
+                    f_IsNarrow = (uint32_t)w1 == PC_GFX_TAG_NARROW;
+                    SetRdpKeepsToImage(f_IsNarrow);
                 }
 
                 break;

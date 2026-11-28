@@ -358,6 +358,16 @@ void DrawTitleScreen(Gfx **displayListHead) {
     s32 red;
     s32 green;
 
+#ifdef TARGET_PC
+    // The title covers the N64's screen but not a wide one's margins, which
+    // would otherwise keep what the screen showed before, such as the flash
+    // that leads into it
+    gDPPipeSync(gfx++);
+    gDPSetCycleType(gfx++, G_CYC_FILL);
+    gDPSetRenderMode(gfx++, G_RM_NOOP, G_RM_NOOP2);
+    gDPSetFillColor(gfx++, FillColor16(0, 0, 0, 1));
+    gDPFillRectangle(gfx++, 0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+#endif
     gDPPipeSync(gfx++);
     gDPPipeSync(gfx++);
     gDPSetCycleType(gfx++, G_CYC_1CYCLE);

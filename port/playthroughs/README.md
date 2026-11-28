@@ -109,6 +109,7 @@ CRC-32 1F93B89D. Session 11 starts from another, with CRC-32 7B17B522.
 | `16-marios-star.txt`       | The same on Mario's Star with Peach, in debug mode to open the course, then the staff roll that follows.                                   |
 | `22-baseline.txt`          | From no save: the opening, the menus, the course select, and the first holes of Toad Highlands. Ends at frame 3860. A replay must make a save equal to `22-baseline-end.sra`, kept beside it outside git. |
 | `23-widescreen.txt`        | From no save, recorded at 16:9: the opening, then hole 1 of Toad Highlands with the free camera, the shot cameras, putting and the scorecard. Ends at frame 3606. A replay at any aspect must make a save equal to `23-widescreen-end.sra`, kept beside it outside git. |
+| `24-widescreen-holes.txt`  | From no save, recorded at 16:9: the overhead map, the free camera's ground detail, and holes 1 and 2 with the change between them. Ends at frame 4350. A replay at any aspect must make a save equal to `24-widescreen-holes-end.sra`, kept beside it outside git. |
 
 Sessions 09 and 10 are long, but they are the only way to reach the
 screens for unlocks and course points. The recorder records only the first

@@ -23,6 +23,23 @@ typedef struct RgbColor {
     s32 blue;
 } RgbColor;
 
+// Marks the HUD that follows as keeping to the screen's LEFT or RIGHT side,
+// or NONE, for the port, which moves it out to that side of a wide screen.
+// The N64 has no use for it.
+#ifdef TARGET_PC
+#    define AnchorHud(gfx, side) gDPNoOpTag((gfx)++, PC_GFX_TAG_HUD_##side)
+#else
+#    define AnchorHud(gfx, side)
+#endif
+
+// Marks what follows, up to WIDE, as keeping to the N64's 4:3 screen on
+// the port's wide one: NARROW or WIDE. The N64 has no use for it.
+#ifdef TARGET_PC
+#    define KeepScreen(gfx, shape) gDPNoOpTag((gfx)++, PC_GFX_TAG_##shape)
+#else
+#    define KeepScreen(gfx, shape)
+#endif
+
 // gSPTexture's scales, in 0.16 fixed point: one half, which most of the
 // game's display lists set, and the largest, just under one
 #define TEXTURE_SCALE_HALF 0x8000

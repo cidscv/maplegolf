@@ -67,6 +67,15 @@ void ResetRdpForTask(void);
 // wide screen's margins, between the game's PC_GFX_TAG_REPEAT_* tags
 void SetRdpRepeatsIntoMargins(bool repeats);
 
+// The side of the screen that the HUD drawn next keeps to on a wide
+// screen: -1 the left, 1 the right, or 0 neither, between the game's
+// PC_GFX_TAG_HUD_* tags
+void SetRdpHudAnchor(int side);
+
+// Whether what the RDP draws next keeps to the N64's pixels on a wide
+// screen, between the game's PC_GFX_TAG_NARROW and PC_GFX_TAG_WIDE tags
+void SetRdpKeepsToImage(bool keepsToImage);
+
 // Runs one RDP command, other than the texture rectangles, which need the
 // two words that follow them in the display list
 void RunRdpCommand(uint32_t w0, uintptr_t w1, const RcpMemory *memory);

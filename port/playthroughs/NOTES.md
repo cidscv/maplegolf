@@ -97,8 +97,22 @@ Recorded in `23-widescreen.txt`, at 16:9.
 | 23-1 | In free camera mode, the black bars at the top and bottom cover only the 4:3 part | fixed; the game draws them as rectangles without a texture from within its border, which now fill the margins too |
 | 23-2 | In free camera mode, a character icon shows past the right edge of the 4:3 screen | fixed; on a wide screen, 2D rectangles keep to the game's scissor, so what lies past the N64's screen stays hidden |
 | 23-3 | The scorecard glitches on the right side of the screen at the end           | fixed; the distant scenery's repeating strips reached into the margins by any repeating texture, the scorecard's too; the game now tags the scenery's alone, and 2D keeps to the game's scissor |
-| 23-4 | The scorecard's dimming covers only the 4:3 part, so the margins look brighter | open; for the HUD's wide-screen pass |
+| 23-4 | The scorecard's dimming covers only the 4:3 part, so the margins look brighter | open; the game dims the scorecard's background by drawing its saved frame from memory, which holds only the N64's 320 by 240 pixels |
+| 23-6 | The HUD stays at its 4:3 places on a wide screen                           | fixed; the game tags the round's HUD by the side it keeps to, and the port moves each part out to that side's edge |
+| 23-7 | In free camera mode, the character faces slide off the right side           | not a port defect: the game moves them out of the letterbox's way, past the screen's right side, as on the N64 |
 | 23-5 | The background had "infinity trees on a conveyor belt" in the margins, and the distant hills stopped at the 4:3 edge | fixed; the distant scenery's strips now repeat on into the margins |
+
+## Session 24: widescreen holes
+
+Recorded in `24-widescreen-holes.txt`, at 16:9.
+
+| ID   | Note                                                                       | Status |
+|------|----------------------------------------------------------------------------|--------|
+| 24-1 | The title screen's sides are white the first time it shows                 | fixed; the title covers only the N64's screen, so the flash before it stayed in the margins; it now clears them first |
+| 24-2 | The overhead map shows only in 4:3, and the edges glitch                    | fixed; its repeating pattern now repeats on into the margins |
+| 24-3 | The ground's textures go blurry or sharp as the camera moves                | not a port defect: the game draws only nearby ground with its fine textures, at 4:3 the same; a high resolution shows it more |
+| 24-4 | The wipe to the next hole, and a flash after a shot, cover only the 4:3 part | open; the game draws its captured frame from memory, which holds only the N64's 320 by 240 pixels |
+| 24-5 | The sun is cut off at the 4:3 edges                                         | open |
 
 ## Found by replays and comparisons
 

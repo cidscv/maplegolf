@@ -139,6 +139,16 @@ void osPcPreempt(void);
    distant scenery's strips may. */
 #define PC_GFX_TAG_REPEAT_INTO_MARGINS 0x57494445u
 #define PC_GFX_TAG_REPEAT_END 0x454E4421u
+/* What follows, up to the next of these tags, is HUD anchored to the
+   screen's left or right side: on a wide screen it moves out to that side,
+   to keep its place from the screen's edge. NONE ends it. */
+#define PC_GFX_TAG_HUD_LEFT 0x4855444Cu
+#define PC_GFX_TAG_HUD_RIGHT 0x48554452u
+#define PC_GFX_TAG_HUD_NONE 0x4855444Eu
+/* What follows, up to WIDE, keeps to the N64's 4:3 screen on a wide one:
+   its 3D view reaches none of the margins, as a menu's doesn't. */
+#define PC_GFX_TAG_NARROW 0x4E415257u
+#define PC_GFX_TAG_WIDE 0x57494431u
 
 #ifdef __cplusplus
 }

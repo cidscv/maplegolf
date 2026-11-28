@@ -134,6 +134,9 @@ typedef struct GfxRect {
     uint16_t top;
     uint16_t right; // Exclusive
     uint16_t bottom;
+    // On a wide screen, whether the draw keeps to the N64's pixels, its
+    // scissor reaching none of the margins
+    uint16_t keepsToImage;
 } GfxRect;
 
 // A color image of the game's, which the GPU renders into, or a depth image

@@ -46,6 +46,7 @@
 #include "round/round_stats.h"
 #include "round/scoring.h"
 #include "round/turn.h"
+#include "screen/display_list.h"
 #include "save/save.h"
 #include "screen/display_list.h"
 #include "screen/screen.h"
@@ -2932,11 +2933,13 @@ void DrawShotPanelIcons(Gfx **displayListHead, CameraView *view UNUSED) {
         }
     }
     else if (IsWindIndicatorDrawn()) {
+        AnchorHud(gfx, RIGHT);
         DrawWindIndicator(
             &gfx,
             g_ShotPanelOffsetX + SHOT_PANEL_WIND_INDICATOR_X,
             SHOT_PANEL_WIND_INDICATOR_Y
         );
+        AnchorHud(gfx, NONE);
     }
 
     gSPMatrix(
@@ -2952,6 +2955,7 @@ void DrawShotPanelIcons(Gfx **displayListHead, CameraView *view UNUSED) {
     }
 
     if (g_RoundHud.isClubHeadIconShown && !g_IsCupViewShown) {
+        AnchorHud(gfx, LEFT);
         club = GetClub(g_Players[g_CurrentShot.playerIndex].clubs[g_CurrentShot.clubSlot]);
         if (club->headImageAsset != f_ClubHeadImageAsset) {
             EncodedAsset asset;
@@ -3027,6 +3031,7 @@ void DrawShotPanelIcons(Gfx **displayListHead, CameraView *view UNUSED) {
         gDPPipeSync(gfx++);
     }
 
+    AnchorHud(gfx, NONE);
     if ((g_RoundHud.isLieIconShown || g_RoundHud.areLieArrowsShown) && !g_IsCupViewShown) {
         lieAngle = g_RoundHud.lieTilt * BINARY_ANGLE_TO_RADIANS;
         if (lieAngle > M_PI) {
@@ -3037,6 +3042,7 @@ void DrawShotPanelIcons(Gfx **displayListHead, CameraView *view UNUSED) {
         rotation[AXIS_Y] = 0;
         rotation[AXIS_Z] = lieAngle * SHOT_PANEL_ICON_TILT;
         if (g_RoundHud.isLieIconShown) {
+            AnchorHud(gfx, RIGHT);
             translation[AXIS_X] = g_ShotPanelOffsetX + LIE_ICON_X;
             translation[AXIS_Y] = LIE_ICON_Y - f_HudOffsetY;
             translation[AXIS_Z] = SHOT_PANEL_ICON_Z;
@@ -3123,6 +3129,7 @@ void DrawShotPanelIcons(Gfx **displayListHead, CameraView *view UNUSED) {
         gDPPipeSync(gfx++);
     }
 
+    AnchorHud(gfx, NONE);
     *displayListHead = gfx;
 }
 
@@ -4334,6 +4341,7 @@ void DrawRoundHud(CameraView *view) {
         }
     }
 
+    AnchorHud(g_DisplayListHead, RIGHT);
     gDPSetPrimColor(g_DisplayListHead++, 0, 0, 255, 255, 255, 128);
     gDPPipeSync(g_DisplayListHead++);
     gSPTexture(
@@ -4434,10 +4442,12 @@ void DrawRoundHud(CameraView *view) {
         gDPPipeSync(g_DisplayListHead++);
     }
 
+    AnchorHud(g_DisplayListHead, LEFT);
     if (g_RoundHud.isHoleInfoShown && !g_IsCupViewShown) {
         DrawHoleImageModel();
     }
 
+    AnchorHud(g_DisplayListHead, NONE);
     DrawShotPanelIcons(&g_DisplayListHead, view);
     DrawLandingReaction(&g_DisplayListHead);
     gDPPipeSync(g_DisplayListHead++);
@@ -4450,12 +4460,14 @@ void DrawRoundHud(CameraView *view) {
     gDPSetTextureFilter(g_DisplayListHead++, G_TF_POINT);
     gDPPipeSync(g_DisplayListHead++);
     gDPSetTextureLUT(g_DisplayListHead++, G_TT_RGBA16);
+    AnchorHud(g_DisplayListHead, RIGHT);
     if (g_RoundHud.isLieIconShown &&
         !g_IsCupViewShown &&
         !(club->surfaceMask & CLUB_SURFACE_GREEN)) {
         DrawShotOffsetMarker();
     }
 
+    AnchorHud(g_DisplayListHead, LEFT);
     if (g_RoundHud.isProgressShown && !g_IsCupViewShown && !IsOnDrivingRange()) {
         f_PinFlagTime = (f_PinFlagTime + 1) & (PIN_FLAG_TIME_COUNT - 1);
         gDPPipeSync(g_DisplayListHead++);
@@ -4842,6 +4854,7 @@ void DrawRoundHud(CameraView *view) {
     SetUpShadowedTextDrawing(&g_DisplayListHead);
     SetTextColor(&g_DisplayListHead, 255, 255, 255);
     SetTextColor(&g_DisplayListHead, 255, 255, 255);
+    AnchorHud(g_DisplayListHead, RIGHT);
     if (g_RoundHud.isLieIconShown && !g_IsCupViewShown) {
         surfaceTraits = GetSurfaceTraits(g_CurrentShot.surface);
         GetSurfacePercentRange(surfaceTraits, GetSelectedClub(), percentRange);
@@ -4854,6 +4867,7 @@ void DrawRoundHud(CameraView *view) {
         );
     }
 
+    AnchorHud(g_DisplayListHead, LEFT);
     if (g_RoundHud.isClubHeadIconShown && !g_IsCupViewShown) {
         Player *player;
 
@@ -4895,6 +4909,7 @@ void DrawRoundHud(CameraView *view) {
         }
     }
 
+    AnchorHud(g_DisplayListHead, NONE);
     if (g_RoundHud.isShotLengthShown && !g_IsCupViewShown) {
         Player *player;
 
@@ -4922,6 +4937,7 @@ void DrawRoundHud(CameraView *view) {
         DrawShadowedText(&g_DisplayListHead, SHOT_LENGTH_X, SHOT_LENGTH_Y, g_PrintBuffer);
     }
 
+    AnchorHud(g_DisplayListHead, RIGHT);
     if (g_RoundHud.isProgressShown && !g_IsCupViewShown && !IsOnDrivingRange()) {
         for (i = 0; i != g_GameState.playerCount; i++) {
             SetTextColor(&g_DisplayListHead, 255, 255, 255);
@@ -5057,6 +5073,7 @@ void DrawRoundHud(CameraView *view) {
         }
     }
 
+    AnchorHud(g_DisplayListHead, LEFT);
     if (g_RoundHud.isProgressShown &&
         !IsOnDrivingRange() &&
         g_GameState.gameMode == GAME_MODE_SPEED_GOLF &&
@@ -5081,6 +5098,7 @@ void DrawRoundHud(CameraView *view) {
         );
     }
 
+    AnchorHud(g_DisplayListHead, NONE);
     DrawNothing(&g_DisplayListHead);
     SetUpTextDrawing(&g_DisplayListHead);
     DrawBirdieBadgeCount(&g_DisplayListHead);

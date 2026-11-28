@@ -6994,6 +6994,8 @@ void DrawCourseSelect(Gfx **displayListHead) {
     gfx = *displayListHead;
     if (g_MenuScreen == MENU_SCREEN_COURSE_SELECT) {
         DrawMenuBackdropLayers(&gfx, COURSE_SELECT_BACK_LAYERS);
+        // The water stays within the sky, which is 4:3, on a wide screen
+        KeepScreen(gfx, NARROW);
         guTranslate(&f_WaterTranslation, 0.0f, 0.0f, -WATER_PLANE_DISTANCE);
         guPerspective(
             &f_WaterProjection,
@@ -7113,6 +7115,7 @@ void DrawCourseSelect(Gfx **displayListHead) {
         gSP1Triangle(gfx++, 4, 2, 3, 0);
         gSP1Triangle(gfx++, 0, 2, 4, 0);
         gDPPipeSync(gfx++);
+        KeepScreen(gfx, WIDE);
         guPerspectiveF(
             f_CourseSelectProjection,
             &wheelPerspNorm,

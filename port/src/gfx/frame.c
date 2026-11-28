@@ -114,7 +114,8 @@ static bool IsSameRect(const GfxRect *first, const GfxRect *second) {
     return first->left == second->left &&
         first->top == second->top &&
         first->right == second->right &&
-        first->bottom == second->bottom;
+        first->bottom == second->bottom &&
+        first->keepsToImage == second->keepsToImage;
 }
 
 bool DoesCopyCarryOn(const GfxCopy *copy, const GfxCopy *next) {

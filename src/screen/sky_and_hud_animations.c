@@ -3989,6 +3989,10 @@ void DrawMenuBackdrop(Gfx **displayListHead) {
         gDPSetTextureLUT(gfx++, G_TT_RGBA16);
         gDPLoadTLUT_pal16(gfx++, 0, TextureAddress(ImagePalette(g_BackdropPatternImage)));
         gDPPipeSync(gfx++);
+#ifdef TARGET_PC
+        // The pattern repeats, so a wide screen draws it on into its margins
+        gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_INTO_MARGINS);
+#endif
         gSPTextureRectangle(
             gfx++,
             QuarterPixels(BACKDROP_BORDER),
@@ -4001,6 +4005,9 @@ void DrawMenuBackdrop(Gfx **displayListHead) {
             TEXEL_STEP_ONE,
             TEXEL_STEP_ONE
         );
+#ifdef TARGET_PC
+        gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_END);
+#endif
         gDPPipeSync(gfx++);
         gDPPipeSync(gfx++);
         gDPSetCycleType(gfx++, G_CYC_1CYCLE);
