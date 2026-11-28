@@ -2573,6 +2573,17 @@ void UsePrimitiveDepth(Boolean isPrimitiveDepthSet) {
 #define SUN_YAW_OFFSET (M_PI / 4)
 #define SUN_HORIZON_Y 112.0f
 #define SUN_CULL_MARGIN 64.0f
+#ifdef TARGET_PC
+// How far a wide screen reaches past each side of the N64's
+#    define WideScreenMargin() ((s32)((SCREEN_WIDTH / 2) * (g_ScreenWidening - 1.0f)))
+// How far right of where it belongs the port draws the sun on a wide
+// screen, so that it can show in the left margin without negative
+// coordinates: as wide as a margin, and the sun's cull margin beyond
+#    define SunShift() ((WideScreenMargin() == 0) ? 0 : WideScreenMargin() + (s32)SUN_CULL_MARGIN)
+#else
+#    define WideScreenMargin() 0
+#    define SunShift() 0
+#endif
 #define SUN_DEPTH 0x7FF7
 #define SUN_IMAGE_SIZE 32
 #define SUN_GLOW_IMAGE_SIZE 64
@@ -2770,7 +2781,16 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
             f_SunScreenX[cameraIndex] -= SUN_TURN_WIDTH;
         }
 
-        if (IsNearScreen(f_SunScreenX[cameraIndex], f_SunScreenY[cameraIndex], SUN_CULL_MARGIN)) {
+        // On a wide screen, the sun shows as far again as its margins reach
+        if (IsNearScreen(
+                f_SunScreenX[cameraIndex],
+                f_SunScreenY[cameraIndex],
+                SUN_CULL_MARGIN + WideScreenMargin()
+            )) {
+#ifdef TARGET_PC
+            f_SunScreenX[cameraIndex] += SunShift();
+            gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(-SunShift()));
+#endif
             gDPPipeSync(gfx++);
             gDPSetAlphaCompare(gfx++, G_AC_NONE);
             gDPPipeSync(gfx++);
@@ -2934,6 +2954,11 @@ void DrawSky(Gfx **displayListHead, f32 eyeY UNUSED, s32 unusedSetting UNUSED, s
                 );
                 gDPPipeSync(gfx++);
             }
+
+#ifdef TARGET_PC
+            gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(0));
+            f_SunScreenX[cameraIndex] -= SunShift();
+#endif
         }
     }
 
@@ -4016,6 +4041,17 @@ void DrawMenuBackdrop(Gfx **displayListHead) {
         gDPPipeSync(gfx++);
     }
     else if ((f_MenuBackdrop == MENU_BACKDROP_STILL) | (f_MenuBackdrop == MENU_BACKDROP_DIMMING)) {
+#ifdef TARGET_PC
+        // The captured frame fills a wide screen's margins beside its rows,
+        // but not above or below them, where the N64's border is black
+        gDPPipeSync(gfx++);
+        gDPSetCycleType(gfx++, G_CYC_FILL);
+        gDPSetRenderMode(gfx++, G_RM_NOOP, G_RM_NOOP2);
+        gDPSetFillColor(gfx++, FillColor16(0, 0, 0, 1));
+        gDPFillRectangle(gfx++, 0, 0, SCREEN_WIDTH - 1, SCREEN_HEIGHT - 1);
+        gDPPipeSync(gfx++);
+        gDPSetCycleType(gfx++, G_CYC_1CYCLE);
+#endif
         if (f_MenuBackdrop == MENU_BACKDROP_STILL) {
             gDPSetPrimColor(gfx++, 0, 0, 255, 255, 255, OPAQUE_ALPHA);
         }

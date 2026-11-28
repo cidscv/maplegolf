@@ -42,6 +42,11 @@ void ResetFrame(GfxFrame *frame) {
     frame->uploadCount = 0;
     frame->texelCount = 0;
     frame->copyCount = 0;
+    frame->sampledTarget = NULL;
+}
+
+void SetFrameSampledTarget(GfxFrame *frame, GfxTarget *target) {
+    frame->sampledTarget = target;
 }
 
 static GfxPass *CurrentPass(GfxFrame *frame) {
@@ -181,7 +186,9 @@ GfxVertex *AddFrameVertices(
     SDL_assert(frame->vertexCount + vertexCount <= FRAME_VERTEX_CAPACITY);
     if (pass->drawCount != 0) {
         draw = &frame->draws[frame->drawCount - 1];
-        if (draw->pipelineKey != pipelineKey || !IsSameRect(&draw->scissor, scissor)) {
+        if (draw->pipelineKey != pipelineKey ||
+            !IsSameRect(&draw->scissor, scissor) ||
+            draw->sampledTarget != frame->sampledTarget) {
             draw = NULL;
         }
     }
@@ -193,6 +200,7 @@ GfxVertex *AddFrameVertices(
         draw->vertexCount = 0;
         draw->pipelineKey = pipelineKey;
         draw->scissor = *scissor;
+        draw->sampledTarget = frame->sampledTarget;
         pass->drawCount++;
     }
 

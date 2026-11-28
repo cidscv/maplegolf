@@ -38,6 +38,11 @@ typedef struct GfxTileSampler {
 #define TILE_AXIS_CLAMP 0x10
 #define TILE_AXIS_MIRROR 0x20
 #define TILE_AXIS_MASK_BITS 0x0F
+// In s's modes: the tile reads the texels of a render target, the draw's
+// sampled target, at its resolution, rather than the atlas. Its atlas
+// origin is then where its first texel lies in the target, in the N64's
+// pixels.
+#define TILE_SAMPLES_TARGET 0x40
 
 // The combiner's inputs as the shader numbers them, for both color and alpha
 typedef enum CombinerInput {
@@ -147,6 +152,8 @@ typedef struct GfxDraw {
     uint32_t vertexCount;
     uint16_t pipelineKey;
     GfxRect scissor;
+    // The render target that its tiles with TILE_SAMPLES_TARGET read, or NULL
+    GfxTarget *sampledTarget;
 } GfxDraw;
 
 // Pixels of another target to copy into a pass's, at the same scale: what
@@ -202,6 +209,8 @@ typedef struct GfxFrame {
     uint32_t texelCount;
     GfxCopy *copies;
     uint32_t copyCount;
+    // The render target that the draws added next sample
+    GfxTarget *sampledTarget;
 } GfxFrame;
 
 // How much a frame holds before it must be flushed
@@ -215,6 +224,10 @@ typedef struct GfxFrame {
 
 void InitFrame(GfxFrame *frame);
 void ResetFrame(GfxFrame *frame);
+
+// Sets the render target that the vertices added next sample, which starts
+// another draw when it changes; NULL for none
+void SetFrameSampledTarget(GfxFrame *frame, GfxTarget *target);
 
 // Starts a pass over target, unless the frame's last pass is over it and
 // can go on

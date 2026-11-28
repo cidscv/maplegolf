@@ -1008,6 +1008,10 @@ void RunRspTask(const Gfx *displayList) {
                 else if ((uint32_t)w1 == PC_GFX_TAG_HUD_NONE) {
                     SetRdpHudAnchor(0);
                 }
+                else if (((uint32_t)w1 & PC_GFX_TAG_SPRITE_SHIFT_MASK) ==
+                    PC_GFX_TAG_SPRITE_SHIFT_BASE) {
+                    SetRdpSpriteShift((int16_t)(w1 & 0xFFFF));
+                }
                 else if ((uint32_t)w1 == PC_GFX_TAG_NARROW || (uint32_t)w1 == PC_GFX_TAG_WIDE) {
                     f_IsNarrow = (uint32_t)w1 == PC_GFX_TAG_NARROW;
                     SetRdpKeepsToImage(f_IsNarrow);

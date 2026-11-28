@@ -45,6 +45,7 @@
 #define TILE_AXIS_CLAMP 0x10u
 #define TILE_AXIS_MIRROR 0x20u
 #define TILE_AXIS_MASK_BITS 0x0Fu
+#define TILE_SAMPLES_TARGET 0x40u
 
 // The blender's selectors
 #define BLENDER_COLOR_PIXEL 0u
@@ -82,13 +83,20 @@ struct Material {
 };
 
 layout(set = 2, binding = 0) uniform sampler2DArray atlas;
-layout(std430, set = 2, binding = 1) readonly buffer Materials {
+// The render target that the draw's TILE_SAMPLES_TARGET tiles read
+layout(set = 2, binding = 1) uniform sampler2D sampledTarget;
+layout(std430, set = 2, binding = 2) readonly buffer Materials {
     Material materials[];
 };
 layout(set = 3, binding = 0) uniform FrameConstants {
     uint noiseSeed;
     // Whether the pipeline takes an unblended draw's coverage from alpha
     uint coversSamples;
+};
+layout(set = 3, binding = 1) uniform TargetPlacement {
+    // The sampled target's pixels for each of the N64's, its pixels left of
+    // the N64's, and its size's reciprocals
+    vec4 targetPlacement;
 };
 
 // The texture coordinates over w, then w's reciprocal
@@ -137,9 +145,25 @@ vec4 FetchTexel(TileSampler tile, ivec2 texel) {
     return texelFetch(atlas, ivec3(tile.atlasOrigin + wrapped, tile.atlasLayer), 0);
 }
 
+// A tile that reads a render target, at the target's resolution: the
+// fragment's center maps to the target's pixels, so a copy at the same scale
+// takes each pixel as it is, and its margins too, where the coordinate runs
+// past the N64's pixels. The game's images hold coverage in alpha, which
+// texels read as opaque.
+vec4 SampleTargetTile(TileSampler tile, vec2 centerTexCoord) {
+    vec2 coordinate = (centerTexCoord * tile.scale) - tile.offset + vec2(tile.atlasOrigin);
+    vec2 pixel = (coordinate * targetPlacement.x) + vec2(targetPlacement.y, 0.0);
+
+    return vec4(texture(sampledTarget, pixel * targetPlacement.zw).rgb, 1.0);
+}
+
 // The RDP filters between a texel and the next ones, with no half-texel
 // offset
-vec4 SampleTile(TileSampler tile, vec2 texCoord, bool isFiltered) {
+vec4 SampleTile(TileSampler tile, vec2 texCoord, vec2 centerTexCoord, bool isFiltered) {
+    if ((tile.axisModes & TILE_SAMPLES_TARGET) != 0u) {
+        return SampleTargetTile(tile, centerTexCoord);
+    }
+
     vec2 coordinate = (texCoord * tile.scale) - tile.offset;
     ivec2 base = ivec2(floor(coordinate));
 
@@ -281,8 +305,10 @@ void main() {
     CombinerInputs inputs;
 
     inputs.combined = vec4(0.0);
-    inputs.texel0 = SampleTile(material.tiles[0], texCoord, isFiltered);
-    inputs.texel1 = isTwoCycle ? SampleTile(material.tiles[1], texCoord, isFiltered) : inputs.texel0;
+    inputs.texel0 = SampleTile(material.tiles[0], texCoord, centerTexCoord, isFiltered);
+    inputs.texel1 = isTwoCycle ?
+        SampleTile(material.tiles[1], texCoord, centerTexCoord, isFiltered) :
+        inputs.texel0;
     inputs.primitive = material.primitiveColor;
     inputs.shade = inShade;
     inputs.environment = material.environmentColor;

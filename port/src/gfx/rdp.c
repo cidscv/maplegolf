@@ -82,6 +82,12 @@ typedef struct DepthWrite {
 typedef struct TileSamplerCache {
     bool isValid;
     GfxTileSampler sampler;
+    // The render target that the sampler reads, or NULL for the atlas
+    GfxTarget *target;
+    // Whether the modes let it read a target when it was built
+    bool mayReadTarget;
+    // The width of the image whose target it reads, in the N64's pixels
+    uint16_t targetImageWidth;
 } TileSamplerCache;
 
 typedef struct RdpState {
@@ -117,6 +123,8 @@ typedef struct RdpState {
     bool isMaterialDirty;
     int materialTile; // The tile that the material's TEXEL0 reads
     int materialKind;
+    // The render target that the material's tiles read, or NULL
+    GfxTarget *materialTarget;
     GfxMaterial material;
     uint32_t materialIndex;
     bool isMaterialInFrame;
@@ -169,6 +177,8 @@ static bool f_RepeatsIntoMargins;
 static int f_HudAnchor;
 // Whether drawing keeps to the N64's pixels on a wide screen
 static bool f_KeepsToImage;
+// How far the sprites drawn now move back from where the game drew them
+static int f_SpriteShift;
 
 void ResetRdpForTask(void) {
     // A task starts with no color image of its own, but the RDP's other
@@ -177,6 +187,7 @@ void ResetRdpForTask(void) {
     f_RepeatsIntoMargins = false;
     f_HudAnchor = 0;
     f_KeepsToImage = false;
+    f_SpriteShift = 0;
     BeginColorImagesTask();
 }
 
@@ -190,6 +201,10 @@ void SetRdpHudAnchor(int side) {
 
 void SetRdpKeepsToImage(bool keepsToImage) {
     f_KeepsToImage = keepsToImage;
+}
+
+void SetRdpSpriteShift(int shift) {
+    f_SpriteShift = shift;
 }
 
 // How far the HUD drawn now moves on the screen, in the N64's pixels: as
@@ -652,15 +667,89 @@ static int32_t ClampLimit(uint32_t upperLeft, uint32_t lowerRight, uint16_t size
     return SDL_clamp(limit, 0, (int32_t)size - 1);
 }
 
+// Whether a draw in the current modes may read its texels from a render
+// target: in the combiner's cycles, which take them as colors, without an
+// alpha compare, which would need their alpha. The copy mode copies
+// between targets itself, a texel to a pixel.
+static bool MayReadTarget(void) {
+    return CycleType() != CYCLE_COPY && CycleType() != CYCLE_FILL &&
+        Field(f_Rdp.otherModeLow, G_MDSFT_ALPHACOMPARE, 2) == 0;
+}
+
+// The render target that holds the tile's texels as the GPU drew them, at
+// its resolution, and where its first texel lies in it: when the last load
+// copied them, a 16-bit RGBA texel to a texel, from an image that the GPU
+// drew and the CPU hasn't written since. Not the image drawn into now,
+// which the GPU can't read while it draws it.
+static GfxTarget *FindTileTarget(
+    int tileIndex,
+    const TileTexture *texture,
+    uint16_t origin[2],
+    uint16_t *imageWidth
+) {
+    const RdpTile *tile = &f_Rdp.tmem.tiles[tileIndex];
+    TileSource source;
+    GfxTarget *target;
+
+    if (!MayReadTarget() ||
+        tile->format != G_IM_FMT_RGBA ||
+        tile->size != G_IM_SIZ_16b ||
+        f_Rdp.colorImage == NULL ||
+        !FindTileSource(
+            &f_Rdp.tmem,
+            tileIndex,
+            tile->upperLeftS >> 2,
+            tile->upperLeftT >> 2,
+            texture->width,
+            texture->height,
+            &source
+        )) {
+        return NULL;
+    }
+
+    target = FindPixelsTarget(
+        source.address,
+        source.imageWidth,
+        texture->width,
+        texture->height,
+        &origin[0],
+        &origin[1]
+    );
+    *imageWidth = source.imageWidth;
+    return (target == ColorImageTarget(f_Rdp.colorImage)) ? NULL : target;
+}
+
 // Finds the tile's texture in the atlas, decoding it into the frame's
-// uploads if it isn't there, and describes how the shader samples it
-static void BuildSampler(int tileIndex, GfxTileSampler *sampler) {
+// uploads if it isn't there, and describes how the shader samples it. A
+// tile that reads a render target samples the target instead.
+static void BuildSampler(
+    int tileIndex,
+    GfxTileSampler *sampler,
+    GfxTarget **target,
+    uint16_t *targetImageWidth
+) {
     const RdpTile *tile = &f_Rdp.tmem.tiles[tileIndex];
     PaletteType paletteType = CurrentPaletteType();
     TileTexture texture = DescribeTileTexture(&f_Rdp.tmem, tileIndex, paletteType);
     uint32_t texelCount = (uint32_t)texture.width * texture.height;
     AtlasPlace place;
     TextureLookup lookup;
+    uint16_t origin[2];
+
+    *target = FindTileTarget(tileIndex, &texture, origin, targetImageWidth);
+    if (*target != NULL) {
+        SDL_zerop(sampler);
+        sampler->scale[0] = ShiftFactor(tile->s.shift);
+        sampler->scale[1] = ShiftFactor(tile->t.shift);
+        sampler->offset[0] = (float)tile->upperLeftS / 4.0f;
+        sampler->offset[1] = (float)tile->upperLeftT / 4.0f;
+        sampler->atlasOrigin[0] = origin[0];
+        sampler->atlasOrigin[1] = origin[1];
+        sampler->axisModes = TILE_SAMPLES_TARGET;
+        sampler->size[0] = texture.width;
+        sampler->size[1] = texture.height;
+        return;
+    }
 
     if (!HasFrameRoom(&f_Frame, 0, texelCount)) {
         FlushRdpFrame();
@@ -704,9 +793,15 @@ static void BuildSampler(int tileIndex, GfxTileSampler *sampler) {
 static const GfxTileSampler *UseSampler(int tileIndex) {
     TileSamplerCache *cache = &f_Rdp.samplers[tileIndex];
 
-    if (!cache->isValid) {
-        BuildSampler(tileIndex, &cache->sampler);
+    if (!cache->isValid || cache->mayReadTarget != MayReadTarget()) {
+        BuildSampler(tileIndex, &cache->sampler, &cache->target, &cache->targetImageWidth);
+        cache->mayReadTarget = MayReadTarget();
         cache->isValid = true;
+    }
+
+    // A material reads one target at most: a second tile's is left out
+    if (cache->target != NULL && f_Rdp.materialTarget == NULL) {
+        f_Rdp.materialTarget = cache->target;
     }
 
     return &cache->sampler;
@@ -815,6 +910,7 @@ static void BuildMaterial(int tileIndex, MaterialKind kind) {
     UnpackColor(f_Rdp.blendColor, material->blendColor);
     material->primitiveLodFraction = (float)f_Rdp.primitiveLodFraction / 255.0f;
 
+    f_Rdp.materialTarget = NULL;
     FindReadTiles(material, readsTile);
     if (readsTile[0]) {
         material->tiles[0] = *UseSampler(tileIndex);
@@ -1135,6 +1231,7 @@ static GfxVertex *BeginPrimitive(
     }
 
     *materialIndex = UseMaterial(tileIndex, kind);
+    SetFrameSampledTarget(&f_Frame, f_Rdp.materialTarget);
     usesDepth =
         usesDepth && f_Rdp.depthImageAddress != NULL && (f_Rdp.otherModeLow & (Z_CMP | Z_UPD)) != 0;
     BeginFramePass(&f_Frame, ColorImageTarget(f_Rdp.colorImage));
@@ -1686,6 +1783,17 @@ static bool DoesCombinerReadTexels(void) {
     return false;
 }
 
+// Whether the tile reads the target of an image of the screen's width,
+// which has margins as the image drawn into does: a captured frame, drawn
+// back across the screen, takes its margins with it
+static bool ReadsScreenTarget(int tileIndex) {
+    const TileSamplerCache *cache = &f_Rdp.samplers[tileIndex];
+
+    UseSampler(tileIndex);
+    return cache->target != NULL && cache->targetImageWidth == SCREEN_COLUMNS &&
+        f_Rdp.colorImageWidth == SCREEN_COLUMNS;
+}
+
 // On a wide screen, a texture rectangle stays within the image, as the
 // N64's screen cut off what lay past its sides: a sprite that slides in
 // from beyond them doesn't show in the margins. Between the game's
@@ -1716,8 +1824,9 @@ static void FitTextureRectangleToScreen(
         return;
     }
 
-    if (f_RepeatsIntoMargins && !isFlipped && tile->s.maskBits != 0 && !tile->s.isClamped &&
-        SpansImage(rectangle)) {
+    if (!isFlipped && SpansImage(rectangle) &&
+        ((f_RepeatsIntoMargins && tile->s.maskBits != 0 && !tile->s.isClamped) ||
+            ReadsScreenTarget(tileIndex))) {
         left = -width;
         rectangle->right = 2.0f * width;
     }
@@ -1761,7 +1870,13 @@ void DrawRdpTextureRectangle(
         kind = MATERIAL_KIND_COPY;
     }
 
-    if (isFlipped) {
+    if (f_SpriteShift != 0) {
+        // A sprite of the 3D view goes back where it belongs, which may be
+        // in the margins
+        rectangle.left += (float)f_SpriteShift;
+        rectangle.right += (float)f_SpriteShift;
+    }
+    else if (isFlipped) {
         FitTextureRectangleToScreen(&rectangle, tileIndex, true, &t, tStep);
     }
     else {

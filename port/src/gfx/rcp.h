@@ -76,6 +76,11 @@ void SetRdpHudAnchor(int side);
 // screen, between the game's PC_GFX_TAG_NARROW and PC_GFX_TAG_WIDE tags
 void SetRdpKeepsToImage(bool keepsToImage);
 
+// How far left of where the game drew them the sprites that follow go, in
+// the N64's pixels, unclipped by the image, between the game's
+// PC_GFX_TAG_SPRITE_SHIFT tags; 0 for none
+void SetRdpSpriteShift(int shift);
+
 // Runs one RDP command, other than the texture rectangles, which need the
 // two words that follow them in the display list
 void RunRdpCommand(uint32_t w0, uintptr_t w1, const RcpMemory *memory);

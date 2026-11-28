@@ -147,6 +147,14 @@ void osPcPreempt(void);
 #define PC_GFX_TAG_HUD_NONE 0x4855444Eu
 /* What follows, up to WIDE, keeps to the N64's 4:3 screen on a wide one:
    its 3D view reaches none of the margins, as a menu's doesn't. */
+/* What follows, up to the next of these tags, is sprites of the 3D view,
+   such as the sun, that the game drew shift pixels to the right of where
+   they belong, so that a wide screen's left margin needn't take negative
+   coordinates: the port moves them back, into the margins if need be. A
+   shift of 0 ends it. */
+#define PC_GFX_TAG_SPRITE_SHIFT(shift) (0x53480000u | ((u32)(shift) & 0xFFFFu))
+#define PC_GFX_TAG_SPRITE_SHIFT_MASK 0xFFFF0000u
+#define PC_GFX_TAG_SPRITE_SHIFT_BASE 0x53480000u
 #define PC_GFX_TAG_NARROW 0x4E415257u
 #define PC_GFX_TAG_WIDE 0x57494431u
 

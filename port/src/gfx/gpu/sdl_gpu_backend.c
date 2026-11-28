@@ -94,6 +94,16 @@ typedef struct WritePlacement {
     uint32_t unused;
 } WritePlacement;
 
+// The fragment shader's uniforms for a draw's sampled target, as its std140
+// block lays them out: the target's pixels for each of the N64's, its
+// margin, and its size's reciprocals
+typedef struct TargetPlacement {
+    float scale;
+    float margin;
+    float inverseWidth;
+    float inverseHeight;
+} TargetPlacement;
+
 // The vertex shader's uniforms, for the draws of a pass: the share of the
 // target's width that the N64's pixels take, which scales x about the
 // center to leave its margins outside them
@@ -116,6 +126,10 @@ static struct {
     SDL_GPUGraphicsPipeline *pipelines[PIPELINE_KEY_COUNT][2];
     SDL_GPUTexture *atlas;
     SDL_GPUSampler *atlasSampler;
+    // Filters the render targets that draws sample
+    SDL_GPUSampler *targetSampler;
+    // Bound for draws that sample no target, which the shader never reads
+    SDL_GPUTexture *noTarget;
     // Writes the staging texture's pixels to a multisampled target
     SDL_GPUGraphicsPipeline *writePipeline;
     GrowableBuffer vertices;
@@ -662,9 +676,9 @@ void InitGpuBackend(
         sizeof(rdp_frag_spirv),
         rdp_frag_msl,
         sizeof(rdp_frag_msl),
+        2,
         1,
-        1,
-        1
+        2
     );
     f_Gpu.atlas = CreateTexture(
         COLOR_FORMAT,
@@ -676,6 +690,15 @@ void InitGpuBackend(
     );
     // The shader fetches texels itself, so the sampler never filters
     f_Gpu.atlasSampler = CreateSampler(SDL_GPU_FILTER_NEAREST);
+    f_Gpu.targetSampler = CreateSampler(SDL_GPU_FILTER_LINEAR);
+    f_Gpu.noTarget = CreateTexture(
+        COLOR_FORMAT,
+        SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        1,
+        1,
+        1,
+        SDL_GPU_SAMPLECOUNT_1
+    );
     if (f_Gpu.sampleCount != SDL_GPU_SAMPLECOUNT_1) {
         f_Gpu.writePipeline = CreateWritePipeline();
     }
@@ -707,6 +730,8 @@ void ShutdownGpuBackend(void) {
     SDL_ReleaseGPUTexture(f_Gpu.device, f_Gpu.atlas);
     SDL_ReleaseGPUTexture(f_Gpu.device, f_Gpu.staging);
     SDL_ReleaseGPUSampler(f_Gpu.device, f_Gpu.atlasSampler);
+    SDL_ReleaseGPUSampler(f_Gpu.device, f_Gpu.targetSampler);
+    SDL_ReleaseGPUTexture(f_Gpu.device, f_Gpu.noTarget);
     SDL_ReleaseGPUBuffer(f_Gpu.device, f_Gpu.vertices.buffer);
     SDL_ReleaseGPUBuffer(f_Gpu.device, f_Gpu.materials.buffer);
     SDL_ReleaseGPUTransferBuffer(f_Gpu.device, f_Gpu.upload.buffer);
@@ -1095,11 +1120,39 @@ static SDL_GPURenderPass *BeginPass(SDL_GPUCommandBuffer *commands, const GfxPas
     return SDL_BeginGPURenderPass(commands, &color, 1, &depth);
 }
 
+// Binds the target that a draw samples, its resolved pixels, and pushes
+// where the N64's pixels lie in it
+static void BindSampledTarget(
+    SDL_GPUCommandBuffer *commands,
+    SDL_GPURenderPass *render,
+    const GfxTarget *target,
+    SDL_GPUTextureSamplerBinding samplers[2]
+) {
+    TargetPlacement placement;
+
+    SDL_zero(placement);
+    samplers[1].texture = f_Gpu.noTarget;
+    if (target != NULL) {
+        samplers[1].texture = target->resolved;
+        placement.scale = (float)f_Gpu.renderHeight / (float)N64_LINES;
+        placement.margin = (float)target->margin;
+        placement.inverseWidth = 1.0f / (float)target->pixelWidth;
+        placement.inverseHeight = 1.0f / (float)ToTarget(target->height);
+    }
+
+    SDL_PushGPUFragmentUniformData(commands, 1, &placement, sizeof(placement));
+    SDL_BindGPUFragmentSamplers(render, 0, samplers, 2);
+}
+
 static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, const GfxPass *pass) {
     SDL_GPURenderPass *render;
     SDL_GPUBufferBinding vertexBinding = {f_Gpu.vertices.buffer, 0};
-    SDL_GPUTextureSamplerBinding atlasBinding = {f_Gpu.atlas, f_Gpu.atlasSampler};
+    SDL_GPUTextureSamplerBinding samplers[2] = {
+        {f_Gpu.atlas, f_Gpu.atlasSampler},
+        {f_Gpu.noTarget, f_Gpu.targetSampler},
+    };
     SDL_GPUGraphicsPipeline *boundPipeline = NULL;
+    GfxTarget *boundSampledTarget = NULL;
     GfxRect boundScissor;
     bool hasScissor = false;
     bool hasDepth = pass->depth != NULL;
@@ -1118,7 +1171,7 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
             (float)ToTarget(pass->target->width) / (float)pass->target->pixelWidth;
         SDL_PushGPUVertexUniformData(commands, 0, &placement, sizeof(placement));
         SDL_BindGPUVertexBuffers(render, 0, &vertexBinding, 1);
-        SDL_BindGPUFragmentSamplers(render, 0, &atlasBinding, 1);
+        SDL_BindGPUFragmentSamplers(render, 0, samplers, 2);
         SDL_BindGPUFragmentStorageBuffers(render, 0, &f_Gpu.materials.buffer, 1);
     }
 
@@ -1129,6 +1182,11 @@ static void DrawPass(SDL_GPUCommandBuffer *commands, const GfxFrame *frame, cons
         if (pipeline != boundPipeline) {
             SDL_BindGPUGraphicsPipeline(render, pipeline);
             boundPipeline = pipeline;
+        }
+
+        if (draw->sampledTarget != boundSampledTarget) {
+            BindSampledTarget(commands, render, draw->sampledTarget, samplers);
+            boundSampledTarget = draw->sampledTarget;
         }
 
         if (!hasScissor || SDL_memcmp(&draw->scissor, &boundScissor, sizeof(boundScissor)) != 0) {
@@ -1249,6 +1307,13 @@ void BackendExecuteFrame(const GfxFrame *frame) {
     constants.noiseSeed = f_Gpu.noiseSeed;
     constants.coversSamples = f_Gpu.sampleCount != SDL_GPU_SAMPLECOUNT_1;
     SDL_PushGPUFragmentUniformData(commands, 0, &constants, sizeof(constants));
+    {
+        // Draws that sample no target never read where one lies
+        TargetPlacement noPlacement;
+
+        SDL_zero(noPlacement);
+        SDL_PushGPUFragmentUniformData(commands, 1, &noPlacement, sizeof(noPlacement));
+    }
     for (i = 0; i < frame->passCount; i++) {
         const GfxPass *pass = &frame->passes[i];
 
