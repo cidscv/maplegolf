@@ -2262,6 +2262,15 @@ void DrawGround(CameraMatrices *matrices, TerrainStyle terrainStyle) {
             detail = GROUND_DETAIL_FINE;
         }
 
+#ifdef TARGET_PC
+        // The PC draws every visible tile finely too: its coarser shapes,
+        // which the N64 drew for speed at a distance, shift the ground as a
+        // tile changes between them, which a high resolution shows
+        if (detail != GROUND_DETAIL_HIDDEN) {
+            detail = GROUND_DETAIL_FINE;
+        }
+#endif
+
         if (detailMax < detail) {
             detailMax = detail;
         }
