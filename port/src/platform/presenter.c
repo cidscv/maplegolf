@@ -120,6 +120,12 @@ SDL_GPUPresentMode PickPresentMode(SDL_GPUPresentMode wanted, bool hasMailbox, b
     return SDL_GPU_PRESENTMODE_VSYNC;
 }
 
+static PresentOverlay f_Overlay;
+
+void SetPresentOverlay(PresentOverlay overlay) {
+    f_Overlay = overlay;
+}
+
 bool InitPresenter(
     SDL_GPUDevice *device,
     SDL_Window *window,
@@ -348,6 +354,10 @@ void PresentTween(
     else {
         DrawScreen(commands, swapchain, width, height, framebuffer, &shown);
         DrawShapeOverlay(commands, swapchain, width, height, shapes, shapeCount);
+        if (f_Overlay != NULL) {
+            f_Overlay(commands, swapchain, width, height);
+        }
+
         SubmitGpuCommands(commands);
     }
 

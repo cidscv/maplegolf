@@ -60,6 +60,16 @@ SDL_GPUPresentMode PickPresentMode(SDL_GPUPresentMode wanted, bool hasMailbox, b
 // Readies the window's swapchain on the device, presenting as wanted or
 // as near as the display allows; false, with an error logged, when it
 // can't
+// Draws over each frame that the presenter shows, after the touch
+// controls, on the window's image, as the settings menu does
+typedef void (*PresentOverlay)(
+    SDL_GPUCommandBuffer *commands,
+    SDL_GPUTexture *swapchain,
+    uint32_t width,
+    uint32_t height
+);
+void SetPresentOverlay(PresentOverlay overlay);
+
 bool InitPresenter(
     SDL_GPUDevice *device,
     SDL_Window *window,

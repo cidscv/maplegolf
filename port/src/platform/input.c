@@ -49,6 +49,9 @@ static long f_FirstPortReadCount; // The game's frames, as it reads once each
 // and the keyboard as the update plays it; the platform's thread's alone
 static bool f_TappedKeys[SDL_SCANCODE_COUNT];
 static bool f_Keys[SDL_SCANCODE_COUNT];
+// The buttons that each port keeps from the game until they're let go; the
+// platform's thread's alone
+static u16 f_HeldBackButtons[PORT_COUNT];
 // The touch controls, the platform's thread's alone
 static TouchScreen f_TouchScreen;
 static TouchLayout f_TouchLayout;
@@ -238,6 +241,13 @@ void UpdateControllers(void) {
             }
         }
 
+        {
+            const u16 held = pad.button;
+
+            pad.button &= (u16)~f_HeldBackButtons[i];
+            f_HeldBackButtons[i] &= held;
+        }
+
         SDL_LockMutex(f_Lock);
         port->pad = pad;
         port->unreadButtons |= pad.button;
@@ -248,6 +258,19 @@ void UpdateControllers(void) {
     if (isRenewal) {
         f_LastRumbleRenewal = now;
     }
+}
+
+void HoldBackHeldInputs(void) {
+    int i;
+
+    SDL_zeroa(f_TappedKeys);
+    SDL_LockMutex(f_Lock);
+    for (i = 0; i < PORT_COUNT; i++) {
+        f_HeldBackButtons[i] = 0xFFFF;
+        f_Ports[i].unreadButtons = 0;
+    }
+
+    SDL_UnlockMutex(f_Lock);
 }
 
 void SetPadBindings(const PadBindings *bindings) {

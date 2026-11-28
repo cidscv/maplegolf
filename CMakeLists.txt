@@ -17,10 +17,12 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
-# SDL's Android code has some C++, whose runtime the program then links
-if(ANDROID)
-    enable_language(CXX)
-endif()
+# Dear ImGui, which draws the settings menu, is C++, as is some of SDL's
+# Android code; the program then links C++'s runtime
+enable_language(CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
 # The renderer tells the host's addresses from the N64's by whether they
 # need more than 32 bits. A position-independent executable loads above

@@ -57,6 +57,7 @@ add_subdirectory(mus)
 add_subdirectory(gfx)
 add_subdirectory(game)
 add_subdirectory(platform)
+add_subdirectory(menu)
 
 if(ANDROID)
     # SDL's Java activity loads the program as libmain.so and calls its
@@ -76,6 +77,7 @@ target_link_libraries(mariogolf64 PRIVATE
     ${overlay_targets}
     mg64_game_support
     mg64_platform
+    mg64_settings_menu
     mg64_nusys
     mg64_mus
     mg64_audio_output

@@ -46,6 +46,7 @@
 #include "port/nusys_host.h"
 #include "port/os_host.h"
 #include "presenter.h"
+#include "settings_menu.h"
 #include "color_images.h"
 #include "rcp.h"
 #include "rom_image.h"
@@ -95,6 +96,11 @@ static Config f_Config;
 static char *f_ConfigPath; // Where the settings came from, or NULL
 static bool f_StartsFullscreen;
 static bool f_IsUnfocused; // Since another window took the focus
+// The settings as the program took them when it started, which the menu
+// marks where they've changed since, as those apply only at a start
+static MenuSettings f_StartedSettings;
+
+static void DescribeSettings(const Config *config, MenuSettings *settings);
 
 // --- What the game asks of the platform ---
 
@@ -575,6 +581,25 @@ static bool OpenWindow(const Options *options) {
     InitRdp();
     InitRsp();
     ChooseFrameRate(options);
+    if (f_Window != NULL) {
+        // The menu shows the settings in effect, which the command line may
+        // have given over the file's, and saves them if it changes any
+        f_Config.renderScale = options->renderScale;
+        f_Config.renderHeight = options->renderHeight;
+        f_Config.aspect = options->aspect;
+        if (options->frameRate >= 0) {
+            f_Config.frameRate = options->frameRate;
+        }
+
+        DescribeSettings(&f_Config, &f_StartedSettings);
+        if (InitSettingsMenu(f_Window, f_Device)) {
+            SetPresentOverlay(DrawSettingsMenu);
+        }
+        else {
+            SDL_Log("The settings menu can't be drawn, so F1 won't open it");
+        }
+    }
+
     return true;
 }
 
@@ -684,8 +709,14 @@ static void PresentShownFrame(void) {
 // The frames a second to draw: the one that the player chose, or the
 // display's refresh rate; and from it the tweens between the game's frames,
 // which come every other retrace
+static void ChooseFrameRateOf(int rate);
+
 static void ChooseFrameRate(const Options *options) {
-    int rate = (options->frameRate >= 0) ? options->frameRate : f_Config.frameRate;
+    ChooseFrameRateOf((options->frameRate >= 0) ? options->frameRate : f_Config.frameRate);
+}
+
+// The same for a rate given, 0 for the display's
+static void ChooseFrameRateOf(int rate) {
     const SDL_DisplayMode *mode;
 
     // Without a window there is no display to match, so a run draws only
@@ -707,7 +738,86 @@ static void ChooseFrameRate(const Options *options) {
     SDL_Log("Showing %d frames a second, %d between each two of the game's", f_PresentRate, f_TweenCount);
 }
 
+// The menu's numbers for the choices are Config's
+SDL_COMPILE_TIME_ASSERT(menu_antialiasing, ANTIALIASING_8X == 3);
+SDL_COMPILE_TIME_ASSERT(menu_present, PRESENT_IMMEDIATE == 2);
+SDL_COMPILE_TIME_ASSERT(menu_fit, FIT_STRETCH == 2);
+SDL_COMPILE_TIME_ASSERT(menu_aspect, ASPECT_4_3 == 0 && ASPECT_16_10 == 1 && ASPECT_16_9 == 2 && ASPECT_21_9 == 3 && ASPECT_AUTO == 4);
+
+// The settings that the menu shows, from config, with the window's own
+// fullscreen, which F11 may have changed
+static void DescribeSettings(const Config *config, MenuSettings *settings) {
+    SDL_zerop(settings);
+    settings->renderScale = config->renderScale;
+    settings->renderHeight = config->renderHeight;
+    settings->antialiasing = (int)config->antialiasing;
+    settings->present = (int)config->present;
+    settings->fit = (int)config->fit;
+    settings->frameRate = config->frameRate;
+    settings->aspect = (int)config->aspect;
+    settings->isFullscreen = config->isFullscreen;
+    if (f_Window != NULL) {
+        settings->isFullscreen = (SDL_GetWindowFlags(f_Window) & SDL_WINDOW_FULLSCREEN) != 0;
+    }
+
+    settings->pausesWhenUnfocused = config->pausesWhenUnfocused;
+    settings->volume = config->volume;
+}
+
+static void OpenMenu(void) {
+    MenuSettings current;
+
+    DescribeSettings(&f_Config, &current);
+    OpenSettingsMenu(&current, &f_StartedSettings);
+}
+
+// Whether a controller's button, just pressed, makes Back and Start
+// together, which open the menu
+static bool IsMenuChord(const SDL_GamepadButtonEvent *button) {
+    SDL_Gamepad *gamepad = SDL_GetGamepadFromID(button->which);
+
+    if (gamepad == NULL) {
+        return false;
+    }
+
+    return (button->button == SDL_GAMEPAD_BUTTON_START &&
+               SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_BACK)) ||
+        (button->button == SDL_GAMEPAD_BUTTON_BACK &&
+            SDL_GetGamepadButton(gamepad, SDL_GAMEPAD_BUTTON_START));
+}
+
+// Whether an event is the player's input, which goes to the menu alone
+// while it's open
+static bool IsPlayerInput(Uint32 type) {
+    switch (type) {
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+        case SDL_EVENT_TEXT_INPUT:
+        case SDL_EVENT_MOUSE_MOTION:
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_UP:
+        case SDL_EVENT_FINGER_CANCELED:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void HandleEvent(const SDL_Event *event) {
+    if (IsSettingsMenuOpen()) {
+        HandleSettingsMenuEvent(event);
+        if (IsPlayerInput(event->type)) {
+            return;
+        }
+    }
+
     switch (event->type) {
         case SDL_EVENT_QUIT:
             f_IsQuitting = true;
@@ -738,7 +848,17 @@ static void HandleEvent(const SDL_Event *event) {
         case SDL_EVENT_GAMEPAD_REMOVED:
             DisconnectGamepad(event->gdevice.which);
             break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            if (IsMenuChord(&event->gbutton)) {
+                OpenMenu();
+            }
+            break;
         case SDL_EVENT_KEY_DOWN:
+            if (!event->key.repeat && event->key.scancode == SDL_SCANCODE_F1) {
+                OpenMenu();
+                break;
+            }
+
             HandleKeyEvent(event);
             if (!event->key.repeat &&
                 (event->key.scancode == SDL_SCANCODE_F11 ||
@@ -802,6 +922,70 @@ static void WaitWhileUnfocused(void) {
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
 }
 
+// Puts the settings that the menu changed into effect, where they can be
+// while the program runs, and into the settings to save
+static void ApplyMenuSettings(const MenuSettings *settings) {
+    const bool isFullscreen = (SDL_GetWindowFlags(f_Window) & SDL_WINDOW_FULLSCREEN) != 0;
+
+    f_Config.renderScale = settings->renderScale;
+    f_Config.renderHeight = settings->renderHeight;
+    f_Config.antialiasing = (AntialiasingChoice)settings->antialiasing;
+    f_Config.present = (PresentChoice)settings->present;
+    f_Config.fit = (FitChoice)settings->fit;
+    f_Config.aspect = (AspectChoice)settings->aspect;
+    f_Config.isFullscreen = settings->isFullscreen;
+    if (settings->isFullscreen != isFullscreen && !IS_ALWAYS_FULLSCREEN) {
+        (void)SDL_SetWindowFullscreen(f_Window, settings->isFullscreen);
+    }
+
+    if (settings->frameRate != f_Config.frameRate) {
+        f_Config.frameRate = settings->frameRate;
+        ChooseFrameRateOf(f_Config.frameRate);
+    }
+
+    f_Config.pausesWhenUnfocused = settings->pausesWhenUnfocused;
+    f_Config.volume = SDL_clamp(settings->volume, 0, CONFIG_VOLUME_MAX);
+    SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
+}
+
+// While the settings menu is open, no retraces come, so the game and its
+// music wait, and the window shows the last frame under the menu. Closing
+// it saves what changed, and keeps from the game the buttons still held.
+static void RunSettingsMenu(void) {
+    bool hasChanged = false;
+
+    SDL_Log("Paused at game frame %ld for the settings menu", CountGameFrames());
+    while (!f_IsQuitting && IsSettingsMenuOpen()) {
+        const Uint64 start = SDL_GetTicksNS();
+        const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
+        MenuSettings settings;
+        SDL_Event event;
+        Uint64 spent;
+
+        while (SDL_PollEvent(&event)) {
+            HandleEvent(&event);
+        }
+
+        PresentShownFrame();
+        if (TakeSettingsMenuChanges(&settings)) {
+            ApplyMenuSettings(&settings);
+            hasChanged = true;
+        }
+
+        spent = SDL_GetTicksNS() - start;
+        if (spent < period) {
+            SDL_DelayPrecise(period - spent);
+        }
+    }
+
+    if (hasChanged && f_ConfigPath != NULL && !StoreConfigFile(f_ConfigPath, &f_Config)) {
+        SDL_Log("Can't save the settings to %s", f_ConfigPath);
+    }
+
+    HoldBackHeldInputs();
+    SDL_Log("Resumed at game frame %ld", CountGameFrames());
+}
+
 // Shows frames at the chosen rate until the time end, the next retrace's,
 // leaving the last present's wait to the retrace
 static void PresentUntil(Uint64 end) {
@@ -857,6 +1041,13 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
 
         while (SDL_PollEvent(&event)) {
             HandleEvent(&event);
+        }
+
+        if (!isLockstep && IsSettingsMenuOpen()) {
+            RunSettingsMenu();
+            next = SDL_GetTicksNS();
+            StartStallWatch(&stallWatch, next, CountGameFrames());
+            continue;
         }
 
         if (!isLockstep && f_IsUnfocused && f_Config.pausesWhenUnfocused) {
@@ -998,6 +1189,8 @@ static bool ShutDown(
     ShutdownRdp();
     ShutdownGpuBackend();
     if (f_Window != NULL) {
+        SetPresentOverlay(NULL);
+        ShutdownSettingsMenu();
         ShutdownPresenter();
     }
 

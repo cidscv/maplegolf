@@ -41,6 +41,11 @@ void DisconnectGamepad(uint32_t instanceId);
 // game asked for since the last time
 void UpdateControllers(void);
 
+// Keeps from the game what the controllers and keyboard hold now, each
+// button until it's let go, and the presses it hasn't read yet, as when
+// the settings menu closes on a button that the game would take too
+void HoldBackHeldInputs(void);
+
 // Takes a key's event, SDL_EVENT_KEY_DOWN or _UP, so that a key pressed and
 // let go between two updates still plays the first port at the next. The
 // system's Back key, which Android's Back gesture sends too, is B.

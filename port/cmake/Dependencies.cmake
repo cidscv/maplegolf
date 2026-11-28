@@ -38,6 +38,26 @@ if(NOT TARGET SDL3::SDL3)
     message(FATAL_ERROR "SDL3 provided no SDL3::SDL3 target")
 endif()
 
+# Dear ImGui draws the settings menu over the game, through its SDL 3 and
+# SDL_GPU backends. Its releases are tags, so the download is the archive
+# that GitHub makes of the tag, checked against its hash.
+FetchContent_Declare(imgui
+    URL https://github.com/ocornut/imgui/archive/refs/tags/v1.93.1.tar.gz
+    URL_HASH SHA256=ab054563b427b32d3096a1bd975813d355aaabecfeb537f13cfda9d1dedfe2af
+)
+FetchContent_MakeAvailable(imgui)
+add_library(mg64_imgui STATIC
+    "${imgui_SOURCE_DIR}/imgui.cpp"
+    "${imgui_SOURCE_DIR}/imgui_draw.cpp"
+    "${imgui_SOURCE_DIR}/imgui_tables.cpp"
+    "${imgui_SOURCE_DIR}/imgui_widgets.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp"
+    "${imgui_SOURCE_DIR}/backends/imgui_impl_sdlgpu3.cpp"
+)
+target_include_directories(mg64_imgui SYSTEM PUBLIC "${imgui_SOURCE_DIR}" "${imgui_SOURCE_DIR}/backends")
+target_compile_definitions(mg64_imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
+target_link_libraries(mg64_imgui PUBLIC SDL3::SDL3)
+
 # The C library's maths functions, which Unix C libraries keep apart in
 # libm. Windows' C runtime holds them itself; MinGW's libm is an empty
 # stand-in.
