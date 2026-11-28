@@ -14,7 +14,7 @@
 
 static void PrintUsage(const char *program) {
     SDL_Log(
-        "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--fullscreen] [--save PATH] [--config PATH] "
+        "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--frame-rate N] [--fullscreen] [--save PATH] [--config PATH] "
         "[--gpu-debug] [--headless] "
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--input-script PATH] "
@@ -43,6 +43,7 @@ bool ParseOptions(int argc, char **argv, Options *options) {
     long number;
 
     SDL_zerop(options);
+    options->frameRate = -1;
     for (i = 1; i < argc; i++) {
         const char *argument = argv[i];
 
@@ -52,6 +53,14 @@ bool ParseOptions(int argc, char **argv, Options *options) {
                 return false;
             }
             options->renderScale = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--frame-rate") == 0 && i + 1 < argc) {
+            if (!ReadNumber(argv[++i], 0, CONFIG_FRAME_RATE_MAX, &number)) {
+                SDL_Log("The frame rate must be from 0 to %d", CONFIG_FRAME_RATE_MAX);
+                return false;
+            }
+
+            options->frameRate = (int)number;
         }
         else if (SDL_strcmp(argument, "--aspect") == 0 && i + 1 < argc) {
             static const char *const names[] = {"4:3", "16:10", "16:9", "21:9", "auto"};

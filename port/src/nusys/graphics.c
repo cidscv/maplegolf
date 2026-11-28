@@ -199,7 +199,7 @@ void nuGfxTaskStart(Gfx *displayList, u32 size, u32 ucode, u32 flags) {
 
     nuGfxTaskSpool++;
     WaitForFreeFramebuffer(task->framebuffer);
-    PcRunGfxTask(displayList, size);
+    PcRunGfxTask(displayList, size, task->framebuffer, (flags & NU_SC_SWAPBUFFER) != 0);
     osSendMesg(&f_FinishedTaskQueue, task, OS_MESG_BLOCK);
 }
 

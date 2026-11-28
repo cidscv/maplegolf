@@ -178,6 +178,16 @@ static const Setting f_Settings[] = {
         "even, and stretch fills the whole window",
         f_FitNames},
     {"video",
+        "frame_rate",
+        SETTING_INT,
+        FIELD(frameRate),
+        0,
+        CONFIG_FRAME_RATE_MAX,
+        "Frames a second to draw, up to 360, or 0 for the display's refresh rate;\n"
+        "30 draws only the game's own frames. The game plays at its own pace either\n"
+        "way.",
+        NULL},
+    {"video",
         "aspect",
         SETTING_CHOICE,
         FIELD(aspect),

@@ -146,6 +146,7 @@ Options on the command line take precedence over the file:
 |-----------------------|--------------------------------------------------------------------------------------------------------|
 | `--scale N`           | Draws at N times the N64's 320 by 240 pixels, from 1 to 8.                                             |
 | `--resolution HEIGHT` | Draws HEIGHT pixels high, from 240 to 4320, such as 1080, 1440 or 2160, at the N64's 4:3.              |
+| `--frame-rate N`      | Draws N frames a second, up to 360, or 0 for the display's refresh rate; 30 draws only the game's own frames. The game plays at its own pace either way. |
 | `--aspect SHAPE`      | Draws the screen 4:3, 16:10, 16:9 or 21:9 wide, or `auto` for the display's shape. A wider screen shows more of the 3D view to each side, with the round's HUD at its edges; menus stay 4:3. |
 | `--fullscreen`        | Starts in full screen.                                                                                 |
 | `--config PATH`       | Reads and writes the settings in another file.                                                         |

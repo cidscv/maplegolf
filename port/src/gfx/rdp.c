@@ -138,6 +138,19 @@ typedef enum MaterialKind {
 } MaterialKind;
 
 static RdpState f_Rdp;
+
+// A replay of the task just run, drawing a frame shown between two of the
+// game's: its draws into the frame buffer go to the tween's target and
+// depth, its draws into other images go nowhere, as the task has drawn
+// them already, and nothing reaches the game's memory. The RDP's state
+// returns to the task's end afterwards.
+static struct {
+    bool isActive;
+    const uint8_t *framebuffer;
+    GfxTarget *target;
+    GfxTarget *depth;
+    RdpState taskEnd;
+} f_Replay;
 static GfxFrame f_Frame;
 static bool f_IsFrameReady;
 
@@ -245,6 +258,10 @@ void FlushRdpFrame(void) {
 }
 
 void SyncRdpMemory(const void *start, uintptr_t size) {
+    if (f_Replay.isActive) {
+        return;
+    }
+
     if (HasUnsyncedColorImage(start, size)) {
         FlushRdpFrame();
         SyncColorImagesToMemory(start, size);
@@ -676,6 +693,8 @@ static bool MayReadTarget(void) {
         Field(f_Rdp.otherModeLow, G_MDSFT_ALPHACOMPARE, 2) == 0;
 }
 
+static GfxTarget *DrawnTarget(void);
+
 // The render target that holds the tile's texels as the GPU drew them, at
 // its resolution, and where its first texel lies in it: when the last load
 // copied them, a 16-bit RGBA texel to a texel, from an image that the GPU
@@ -716,7 +735,7 @@ static GfxTarget *FindTileTarget(
         &origin[1]
     );
     *imageWidth = source.imageWidth;
-    return (target == ColorImageTarget(f_Rdp.colorImage)) ? NULL : target;
+    return (target == DrawnTarget()) ? NULL : target;
 }
 
 // Finds the tile's texture in the atlas, decoding it into the frame's
@@ -1015,12 +1034,40 @@ static uint16_t FindDrawnHeight(float bottom) {
     return height;
 }
 
+// The target that draws into the color image go to: the image's own, or a
+// replay's tween
+static GfxTarget *DrawnTarget(void) {
+    return f_Replay.isActive ? f_Replay.target : ColorImageTarget(f_Rdp.colorImage);
+}
+
+void BeginRdpReplay(const void *framebuffer, GfxTarget *target, GfxTarget *depth) {
+    SDL_assert(!f_Replay.isActive && target != NULL && depth != NULL);
+    FlushRdpFrame();
+    f_Replay.taskEnd = f_Rdp;
+    f_Replay.framebuffer = framebuffer;
+    f_Replay.target = target;
+    f_Replay.depth = depth;
+    f_Replay.isActive = true;
+}
+
+void EndRdpReplay(void) {
+    SDL_assert(f_Replay.isActive);
+    FlushRdpFrame();
+    f_Rdp = f_Replay.taskEnd;
+    f_Replay.isActive = false;
+    // The atlas has moved on, so the samplers find their textures again
+    InvalidateSamplers();
+    f_Rdp.isMaterialDirty = true;
+    f_Rdp.isMaterialInFrame = false;
+}
+
 // Makes the color image's target the current pass's, and returns whether
 // there is one to draw into, for a primitive reaching down to bottom
 static bool UseColorImageTarget(float bottom) {
     uint16_t height = FindDrawnHeight(bottom);
 
-    if (f_Rdp.colorImageAddress == NULL) {
+    if (f_Rdp.colorImageAddress == NULL ||
+        (f_Replay.isActive && f_Rdp.colorImageAddress != f_Replay.framebuffer)) {
         return false;
     }
 
@@ -1112,7 +1159,9 @@ static void NoteDepthFill(
     DepthWrite *fill;
 
     SDL_assert(right > left && bottom > top);
-    MarkDepthImageBehind(address);
+    if (!f_Replay.isActive) {
+        MarkDepthImageBehind(address);
+    }
     fill = AppendDepthWrite(address);
     fill->left = left;
     fill->top = top;
@@ -1151,7 +1200,9 @@ static void NoteDepthClear(const uint8_t *address, float value) {
     int i;
 
     SDL_assert(address != NULL);
-    MarkDepthImageBehind(address);
+    if (!f_Replay.isActive) {
+        MarkDepthImageBehind(address);
+    }
     // The clear covers whatever the earlier writes drew
     ForgetDepthWrites(address);
     for (i = 0; i < DEPTH_CLEAR_MAX; i++) {
@@ -1187,7 +1238,8 @@ static float TakeDepthClear(const uint8_t *address) {
 static void DrawDepthWrites(const uint8_t *address, const GfxTarget *depth);
 
 static void UseDepthTarget(void) {
-    GfxTarget *depth = UseDepthImage(f_Rdp.depthImageAddress, f_Rdp.colorImage);
+    GfxTarget *depth = f_Replay.isActive ? f_Replay.depth :
+                                           UseDepthImage(f_Rdp.depthImageAddress, f_Rdp.colorImage);
 
     UseFrameDepth(&f_Frame, depth, TakeDepthClear(f_Rdp.depthImageAddress));
     DrawDepthWrites(f_Rdp.depthImageAddress, depth);
@@ -1234,7 +1286,7 @@ static GfxVertex *BeginPrimitive(
     SetFrameSampledTarget(&f_Frame, f_Rdp.materialTarget);
     usesDepth =
         usesDepth && f_Rdp.depthImageAddress != NULL && (f_Rdp.otherModeLow & (Z_CMP | Z_UPD)) != 0;
-    BeginFramePass(&f_Frame, ColorImageTarget(f_Rdp.colorImage));
+    BeginFramePass(&f_Frame, DrawnTarget());
     if (usesDepth) {
         UseDepthTarget();
     }
@@ -1245,7 +1297,9 @@ static GfxVertex *BeginPrimitive(
         return NULL;
     }
 
-    MarkColorImageDrawn(f_Rdp.colorImage);
+    if (!f_Replay.isActive) {
+        MarkColorImageDrawn(f_Rdp.colorImage);
+    }
     return AddFrameVertices(&f_Frame, vertexCount, PipelineKey(usesDepth, kind), &scissor);
 }
 
@@ -1736,7 +1790,7 @@ static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s
         return false;
     }
 
-    destination = ColorImageTarget(f_Rdp.colorImage);
+    destination = DrawnTarget();
     source = FindPixelsTarget(
         texels.address,
         texels.imageWidth,
@@ -1755,7 +1809,9 @@ static bool CopyHeldPixels(const Rectangle *rectangle, int tileIndex, uint32_t s
     copy.width = (uint16_t)(right - left);
     copy.height = (uint16_t)(bottom - top);
     AddFrameCopy(&f_Frame, destination, &copy);
-    MarkColorImageDrawn(f_Rdp.colorImage);
+    if (!f_Replay.isActive) {
+        MarkColorImageDrawn(f_Rdp.colorImage);
+    }
     NoteDepthOfCopy(&texels, &copy);
     return true;
 }

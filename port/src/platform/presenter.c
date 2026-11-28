@@ -309,6 +309,15 @@ static void DrawScreen(
 }
 
 void PresentFramebuffer(const void *framebuffer, const OverlayShape *shapes, int shapeCount) {
+    PresentTween(framebuffer, -1, shapes, shapeCount);
+}
+
+void PresentTween(
+    const void *framebuffer,
+    int tween,
+    const OverlayShape *shapes,
+    int shapeCount
+) {
     SDL_GPUCommandBuffer *commands;
     SDL_GPUTexture *swapchain = NULL;
     Uint32 width = 0;
@@ -321,7 +330,7 @@ void PresentFramebuffer(const void *framebuffer, const OverlayShape *shapes, int
     // command buffer, as the renderer takes it before its own.
     SDL_zero(shown);
     if (framebuffer != NULL) {
-        shown.target = LockShownTarget(framebuffer, &shown.width, &shown.height);
+        shown.target = LockShownTween(framebuffer, tween, &shown.width, &shown.height);
         if (shown.target == NULL) {
             UnlockShownTarget();
         }

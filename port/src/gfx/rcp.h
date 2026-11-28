@@ -63,6 +63,13 @@ void InitRdp(void);
 void ShutdownRdp(void);
 void ResetRdpForTask(void);
 
+// Replays the next task into a frame shown between two of the game's: its
+// draws into the frame buffer at framebuffer go to target, with depth, its
+// other draws go nowhere, and nothing reaches the game's memory. The RDP's
+// state is back as it was at EndRdpReplay.
+void BeginRdpReplay(const void *framebuffer, GfxTarget *target, GfxTarget *depth);
+void EndRdpReplay(void);
+
 // Whether texture rectangles across the screen repeat their texture into a
 // wide screen's margins, between the game's PC_GFX_TAG_REPEAT_* tags
 void SetRdpRepeatsIntoMargins(bool repeats);

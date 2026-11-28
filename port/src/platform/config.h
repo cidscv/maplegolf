@@ -27,6 +27,8 @@
 // 8K displays
 #define CONFIG_RESOLUTION_MIN 240
 #define CONFIG_RESOLUTION_MAX 4320
+// The fastest frame rate to draw at
+#define CONFIG_FRAME_RATE_MAX 360
 #define CONFIG_VOLUME_MAX 100
 // The window's least and greatest width and height, besides 0
 #define CONFIG_WINDOW_SIZE_MIN 160
@@ -80,6 +82,9 @@ typedef struct Config {
     PresentChoice present;
     AntialiasingChoice antialiasing;
     FitChoice fit;
+    // Frames a second to draw, between the game's 30: 0 for the display's
+    // refresh rate, or 30 to draw only the game's
+    int frameRate;
     AspectChoice aspect;
     int windowWidth; // 0 for the default, or within the limits above
     int windowHeight;

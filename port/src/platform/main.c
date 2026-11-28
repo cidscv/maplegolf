@@ -46,6 +46,7 @@
 #include "port/nusys_host.h"
 #include "port/os_host.h"
 #include "presenter.h"
+#include "color_images.h"
 #include "rcp.h"
 #include "rom_image.h"
 #include "rsp.h"
@@ -63,6 +64,8 @@
 #define RETRACES_PER_SECOND 60
 // Retraces behind before the clock gives up catching up, after a stall
 #define MAX_LATE_RETRACES 4
+// The game draws a frame every other retrace
+#define GAME_FRAMES_PER_SECOND (RETRACES_PER_SECOND / 2)
 #define HALT_TIMEOUT_MS 2000
 // How often a paused window shows its frame again
 #define PAUSED_REDRAW_MS 100
@@ -78,6 +81,14 @@ static SDL_Window *f_Window;
 static SDL_GPUDevice *f_Device;
 static bool f_IsQuitting;
 static const void *f_ShownFramebuffer; // What the last retrace showed
+// The frames that the renderer draws between two of the game's, and how
+// many it shows a second
+static int f_TweenCount;
+static int f_PresentRate;
+// When the shown frame buffer last changed, and how long the one before it
+// showed
+static Uint64 f_ShownSince;
+static Uint64 f_ShownFor;
 static InputRecorder *f_Recorder;
 static Config f_Config;
 static char *f_ConfigPath; // Where the settings came from, or NULL
@@ -86,9 +97,32 @@ static bool f_IsUnfocused; // Since another window took the focus
 
 // --- What the game asks of the platform ---
 
-void PcRunGfxTask(Gfx *displayList, u32 size) {
+void PcRunGfxTask(Gfx *displayList, u32 size, const void *framebuffer, bool endsFrame) {
+    ImageTween tweens[COLOR_IMAGE_TWEEN_MAX];
+    int count = 0;
+    int i;
+
     (void)size;
+    // Each tween starts as the frame buffer does before the task draws it,
+    // as the frame does
+    if (endsFrame) {
+        while (count < f_TweenCount && PrepareImageTween(framebuffer, count, &tweens[count])) {
+            count++;
+        }
+    }
+
     RunRspTask(displayList);
+    // Then the display list draws the frames shown before it, while what it
+    // reads stays as the game left it
+    for (i = 0; i < count; i++) {
+        BeginRdpReplay(framebuffer, tweens[i].target, tweens[i].depth);
+        RunRspTask(displayList);
+        EndRdpReplay();
+    }
+
+    if (count != 0) {
+        FinishImageTweens(framebuffer, count);
+    }
 }
 
 // The development hardware's debugger, which the game enters when told to
@@ -481,6 +515,8 @@ static SDL_GPUSampleCount SampleCountOf(AntialiasingChoice choice) {
     }
 }
 
+static void ChooseFrameRate(const Options *options);
+
 static bool OpenWindow(const Options *options) {
     uint32_t renderHeight;
     uint32_t aspectWidth;
@@ -526,6 +562,7 @@ static bool OpenWindow(const Options *options) {
     );
     InitRdp();
     InitRsp();
+    ChooseFrameRate(options);
     return true;
 }
 
@@ -590,11 +627,72 @@ static bool IsTouchpad(SDL_TouchID touch) {
     return type == SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE || type == SDL_TOUCH_DEVICE_INDIRECT_RELATIVE;
 }
 
-// Shows the frame that the game last gave, with the touch controls over it
+// The tween to show now: the frames between the shown one and the last
+// spread over as long as the last showed, the shown one itself coming last;
+// -1 for the shown frame
+static int ShownTween(Uint64 now) {
+    Uint64 elapsed = now - f_ShownSince;
+    Uint64 slot;
+
+    if (f_TweenCount == 0 || f_ShownFor == 0) {
+        return -1;
+    }
+
+    slot = (elapsed * (Uint64)(f_TweenCount + 1)) / f_ShownFor;
+    return (slot < (Uint64)f_TweenCount) ? (int)slot : -1;
+}
+
+// Notes when the retrace that just passed changed the shown frame buffer,
+// and how long the one before showed, within the game's usual pace and a
+// stall's
+static void NoteShownFrame(const void *shown, Uint64 now) {
+    static const void *s_last;
+    const Uint64 retrace = SDL_NS_PER_SECOND / RETRACES_PER_SECOND;
+
+    if (shown != s_last) {
+        f_ShownFor = SDL_clamp(now - f_ShownSince, retrace, retrace * MAX_LATE_RETRACES);
+        f_ShownSince = now;
+        s_last = shown;
+    }
+}
+
+// Shows the frame that the game last gave, or a tween before it, with the
+// touch controls over it
 static void PresentShownFrame(void) {
     OverlayShape shapes[OVERLAY_MAX_SHAPES];
 
-    PresentFramebuffer(f_ShownFramebuffer, shapes, DescribeShownTouchControls(shapes));
+    PresentTween(
+        f_ShownFramebuffer,
+        ShownTween(SDL_GetTicksNS()),
+        shapes,
+        DescribeShownTouchControls(shapes)
+    );
+}
+
+// The frames a second to draw: the one that the player chose, or the
+// display's refresh rate; and from it the tweens between the game's frames,
+// which come every other retrace
+static void ChooseFrameRate(const Options *options) {
+    int rate = (options->frameRate >= 0) ? options->frameRate : f_Config.frameRate;
+    const SDL_DisplayMode *mode;
+
+    // Without a window there is no display to match, so a run draws only
+    // the game's frames unless asked for more
+    if (rate == 0) {
+        rate = (f_Window != NULL) ? RETRACES_PER_SECOND : GAME_FRAMES_PER_SECOND;
+        mode = (f_Window != NULL) ? SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(f_Window)) :
+                                    NULL;
+        if (mode != NULL && mode->refresh_rate > 0.0f) {
+            rate = (int)SDL_lroundf(mode->refresh_rate);
+        }
+    }
+
+    f_PresentRate = SDL_clamp(rate, RETRACES_PER_SECOND / 2, CONFIG_FRAME_RATE_MAX);
+    f_TweenCount =
+        SDL_clamp((f_PresentRate + (GAME_FRAMES_PER_SECOND / 2)) / GAME_FRAMES_PER_SECOND - 1,
+            0,
+            COLOR_IMAGE_TWEEN_MAX);
+    SDL_Log("Showing %d frames a second, %d between each two of the game's", f_PresentRate, f_TweenCount);
 }
 
 static void HandleEvent(const SDL_Event *event) {
@@ -692,6 +790,30 @@ static void WaitWhileUnfocused(void) {
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
 }
 
+// Shows frames at the chosen rate until the time end, the next retrace's,
+// leaving the last present's wait to the retrace
+static void PresentUntil(Uint64 end) {
+    const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
+    Uint64 now = SDL_GetTicksNS();
+    Uint64 next = now + period;
+
+    while (next + (period / 2) < end && !f_IsQuitting) {
+        SDL_Event event;
+
+        SDL_DelayPrecise(next - now);
+        while (SDL_PollEvent(&event)) {
+            HandleEvent(&event);
+        }
+
+        PresentShownFrame();
+        next += period;
+        now = SDL_GetTicksNS();
+        if (now > next) {
+            next = now;
+        }
+    }
+}
+
 // Raises the retraces at their own pace, whatever the display's rate. After
 // a stall the clock starts afresh rather than rush the game to catch up. In
 // lockstep, each retrace instead waits for the game to finish with it, so
@@ -739,6 +861,7 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
             (void)AwaitGameInLockstep(frameCount, PollQuitEvents);
         }
 
+        NoteShownFrame(f_ShownFramebuffer, SDL_GetTicksNS());
         if (f_Window != NULL) {
             PresentShownFrame();
         }
@@ -752,6 +875,13 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         gameFrame = CountGameFrames();
         ReportStalls(WatchRetrace(&stallWatch, now, gameFrame), frameCount, gameFrame);
         next += period;
+        // Faster than the retraces, the frames between them show on their own
+        // pace until the next
+        if (f_Window != NULL && f_PresentRate > RETRACES_PER_SECOND) {
+            PresentUntil(next);
+            now = SDL_GetTicksNS();
+        }
+
         if (now < next) {
             SDL_DelayPrecise(next - now);
         }

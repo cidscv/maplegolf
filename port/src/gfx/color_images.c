@@ -29,6 +29,13 @@ struct ColorImage {
     uint64_t lastUse;
     uint64_t unwrittenTask; // The task in which memory last matched memoryHash
     GfxTarget *target;
+    // The frames shown between this frame and the last, which the renderer
+    // drew from the same display list, tweenCount of them ready; and the
+    // depth that it drew them with
+    GfxTarget *tweens[COLOR_IMAGE_TWEEN_MAX];
+    GfxTarget *tweenDepth;
+    uint8_t tweenCount;
+    uint16_t tweenHeight; // The tweens' rows, as the target's when made
 };
 
 typedef struct DepthImage {
@@ -63,12 +70,28 @@ void InitColorImages(void) {
     }
 }
 
+// Destroys the image's tweens, which the caller has the lock to do
+static void ReleaseTweens(ColorImage *image) {
+    int i;
+
+    for (i = 0; i < COLOR_IMAGE_TWEEN_MAX; i++) {
+        BackendDestroyTarget(image->tweens[i]);
+        image->tweens[i] = NULL;
+    }
+
+    BackendDestroyTarget(image->tweenDepth);
+    image->tweenDepth = NULL;
+    image->tweenCount = 0;
+    image->tweenHeight = 0;
+}
+
 void ReleaseColorImages(void) {
     int i;
 
     SDL_LockMutex(f_Lock);
     for (i = 0; i < COLOR_IMAGE_COUNT_MAX; i++) {
         BackendDestroyTarget(f_ColorImages[i].target);
+        ReleaseTweens(&f_ColorImages[i]);
     }
 
     for (i = 0; i < DEPTH_IMAGE_COUNT_MAX; i++) {
@@ -249,6 +272,7 @@ static ColorImage *FreeColorImage(void) {
     }
 
     BackendDestroyTarget(oldest->target);
+    ReleaseTweens(oldest);
     SDL_zerop(oldest);
     return oldest;
 }
@@ -280,6 +304,7 @@ static void DropOverlappedImages(const uint8_t *address, uintptr_t size, const C
             image->address != NULL &&
             DoRangesOverlap(address, size, image->address, ImageByteCount(image))) {
             BackendDestroyTarget(image->target);
+            ReleaseTweens(image);
             SDL_zerop(image);
         }
     }
@@ -297,6 +322,7 @@ static void FitTarget(ColorImage *image, uint16_t height) {
     grown = BackendCreateTarget(image->width, height, false);
     BackendCopyTarget(image->target, grown, image->width, image->targetHeight);
     BackendDestroyTarget(image->target);
+    ReleaseTweens(image);
     image->target = grown;
     image->targetHeight = height;
 }
@@ -642,4 +668,83 @@ GfxTarget *LockShownTarget(const uint8_t *address, uint16_t *width, uint16_t *he
 
 void UnlockShownTarget(void) {
     SDL_UnlockMutex(f_Lock);
+}
+
+// The image whose memory starts at address and shows as its target does,
+// which the caller has the lock to look for
+static ColorImage *FindShownImage(const uint8_t *address) {
+    int i;
+
+    for (i = 0; i < COLOR_IMAGE_COUNT_MAX; i++) {
+        ColorImage *image = &f_ColorImages[i];
+
+        if (image->address == address && image->target != NULL &&
+            (image->isMemoryBehind || HashImageMemory(image) == image->memoryHash)) {
+            return image;
+        }
+    }
+
+    return NULL;
+}
+
+bool PrepareImageTween(const uint8_t *address, int index, ImageTween *tween) {
+    ColorImage *image;
+    bool isReady = false;
+
+    SDL_assert(index >= 0 && index < COLOR_IMAGE_TWEEN_MAX && tween != NULL);
+    SDL_LockMutex(f_Lock);
+    image = FindShownImage(address);
+    if (image != NULL) {
+        // None of its tweens shows until all of the frame's are drawn
+        image->tweenCount = 0;
+        if (image->tweenHeight != image->targetHeight) {
+            ReleaseTweens(image);
+            image->tweenHeight = image->targetHeight;
+        }
+
+        if (image->tweens[index] == NULL) {
+            image->tweens[index] = BackendCreateTarget(image->width, image->targetHeight, false);
+        }
+
+        if (image->tweenDepth == NULL) {
+            image->tweenDepth = BackendCreateTarget(image->width, image->targetHeight, true);
+        }
+
+        // It starts as the frame drawn, which a display list that redraws
+        // only part of the frame leaves the rest of
+        BackendCopyTarget(image->target, image->tweens[index], image->width, image->targetHeight);
+        BackendClearDepthLater(image->tweenDepth);
+        tween->target = image->tweens[index];
+        tween->depth = image->tweenDepth;
+        isReady = true;
+    }
+
+    SDL_UnlockMutex(f_Lock);
+    return isReady;
+}
+
+void FinishImageTweens(const uint8_t *address, int count) {
+    ColorImage *image;
+
+    SDL_LockMutex(f_Lock);
+    image = FindShownImage(address);
+    if (image != NULL) {
+        image->tweenCount = (uint8_t)count;
+    }
+
+    SDL_UnlockMutex(f_Lock);
+}
+
+GfxTarget *LockShownTween(const uint8_t *address, int index, uint16_t *width, uint16_t *height) {
+    ColorImage *image;
+
+    SDL_LockMutex(f_Lock);
+    image = FindShownImage(address);
+    if (image == NULL) {
+        return NULL;
+    }
+
+    *width = image->width;
+    *height = image->height;
+    return (index >= 0 && index < image->tweenCount) ? image->tweens[index] : image->target;
 }

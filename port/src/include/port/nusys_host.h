@@ -8,6 +8,7 @@
 #ifndef PORT_NUSYS_HOST_H
 #define PORT_NUSYS_HOST_H
 
+#include <stdbool.h>
 #include <ultra64.h>
 
 // The cartridge's battery-backed SRAM
@@ -15,7 +16,9 @@
 
 // Runs a graphics task's display list to its end, as the RSP and RDP
 // would, drawing into the color images that it names
-void PcRunGfxTask(Gfx *displayList, u32 size);
+// Runs a graphics task's display list, which draws into the frame buffer
+// at framebuffer, and with endsFrame finishes a frame to show
+void PcRunGfxTask(Gfx *displayList, u32 size, const void *framebuffer, bool endsFrame);
 
 // A bit for each controller port with a controller in it
 u8 PcGetConnectedControllers(void);

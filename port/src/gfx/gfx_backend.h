@@ -17,6 +17,9 @@
 GfxTarget *BackendCreateTarget(uint32_t width, uint32_t height, bool isDepth);
 void BackendDestroyTarget(GfxTarget *target);
 
+// Has a depth target cleared to the farthest depth when next drawn with
+void BackendClearDepthLater(GfxTarget *target);
+
 // Copies the top rows of one target to another of the same width, for a
 // target that has grown
 void BackendCopyTarget(GfxTarget *source, GfxTarget *destination, uint32_t width, uint32_t height);

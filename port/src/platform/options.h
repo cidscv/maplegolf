@@ -21,6 +21,7 @@ typedef struct Options {
     int renderScale; // 0 to choose from the display
     int renderHeight; // In pixels, or 0 to take renderScale's
     bool hasAspect; // Whether aspect was given, over the setting's
+    int frameRate; // Frames a second to draw, or -1 for the setting's
     AspectChoice aspect;
     long frameLimit; // Retraces to run, or 0 for no limit
     long gameFrameLimit; // The game's frames to run, or 0 for no limit

@@ -113,4 +113,27 @@ void SyncColorImagesToMemory(const uint8_t *start, uintptr_t size);
 GfxTarget *LockShownTarget(const uint8_t *address, uint16_t *width, uint16_t *height);
 void UnlockShownTarget(void);
 
+// The most frames that the renderer draws between two of the game's
+#define COLOR_IMAGE_TWEEN_MAX 8
+
+// Where a frame shown between two of the game's is drawn: in the color
+// image's tween target, with the tween's own depth
+typedef struct ImageTween {
+    GfxTarget *target;
+    GfxTarget *depth;
+} ImageTween;
+
+// Readies the index-th tween of the frame in the image at address, which
+// the game has just drawn: a target that starts as the frame does, and a
+// depth target to clear. None of the image's tweens shows until
+// FinishImageTweens. Returns false when the image has no target.
+bool PrepareImageTween(const uint8_t *address, int index, ImageTween *tween);
+
+// Makes the first count of the image's tweens ready to show
+void FinishImageTweens(const uint8_t *address, int count);
+
+// As LockShownTarget, the target that shows the index-th tween of the frame
+// at address, or the frame itself for an index past its ready tweens
+GfxTarget *LockShownTween(const uint8_t *address, int index, uint16_t *width, uint16_t *height);
+
 #endif

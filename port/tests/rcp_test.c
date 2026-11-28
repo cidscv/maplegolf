@@ -85,6 +85,10 @@ void BackendDestroyTarget(GfxTarget *target) {
     SDL_free(target);
 }
 
+void BackendClearDepthLater(GfxTarget *target) {
+    (void)target;
+}
+
 void BackendCopyTarget(GfxTarget *source, GfxTarget *destination, uint32_t width, uint32_t height) {
     (void)source;
     (void)destination;

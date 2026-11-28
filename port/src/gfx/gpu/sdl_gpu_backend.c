@@ -763,6 +763,11 @@ void SetGpuBackendScreenAspect(uint32_t aspectWidth, uint32_t aspectHeight) {
     f_Gpu.screenPixelWidth = width;
 }
 
+void BackendClearDepthLater(GfxTarget *target) {
+    SDL_assert(target != NULL && target->isDepth);
+    target->needsClear = true;
+}
+
 uint32_t GpuBackendScreenPixelWidth(void) {
     return f_Gpu.screenPixelWidth;
 }

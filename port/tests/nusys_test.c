@@ -37,7 +37,9 @@ static int f_MotorOn[4];
 static u8 f_Rom[FAKE_ROM_SIZE];
 
 // Link seams: what the platform provides
-void PcRunGfxTask(Gfx *displayList, u32 size) {
+void PcRunGfxTask(Gfx *displayList, u32 size, const void *framebuffer, bool endsFrame) {
+    (void)framebuffer;
+    (void)endsFrame;
     (void)displayList;
     (void)size;
     f_GfxTaskCount++;

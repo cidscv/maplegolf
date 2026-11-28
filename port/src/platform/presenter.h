@@ -74,6 +74,15 @@ void ShutdownPresenter(void);
 // memory.
 void PresentFramebuffer(const void *framebuffer, const OverlayShape *shapes, int shapeCount);
 
+// The same for the tween-th frame that the renderer drew between the frame
+// buffer's and the one before, or the frame buffer itself for -1
+void PresentTween(
+    const void *framebuffer,
+    int tween,
+    const OverlayShape *shapes,
+    int shapeCount
+);
+
 // Writes the frame buffer at framebuffer, as the N64 shows it, to a PNG
 // file at path, after bringing its memory up to date with the GPU's
 // drawing. The game must be halted. Returns whether it could.
