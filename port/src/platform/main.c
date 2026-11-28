@@ -1121,9 +1121,12 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
-    // Without a window, the GPU still needs a video driver, but not a display
+    // Without a window, the GPU still needs a video driver, but not a
+    // display; and the game's sound still plays, but to no speakers, as a
+    // headless run is a test's
     if (options.isHeadless) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+        SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
