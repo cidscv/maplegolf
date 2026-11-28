@@ -47,6 +47,11 @@ typedef struct RgbColor {
 #define TWEEN_OBJECT_CHARACTER 0x100
 #define TWEEN_OBJECT_BALL 0x200
 #define TWEEN_OBJECT_PIN 0x300
+#define TWEEN_OBJECT_MENU_CHARACTER 0x400
+#define TWEEN_OBJECT_BILLBOARD 0x500
+// Added to an id that many draws share, as every billboard shares the
+// view's matrix that turns it to face the camera
+#define TWEEN_OBJECT_SHARED PC_GFX_TAG_OBJECT_SHARED
 
 // Marks what follows, up to WIDE, as keeping to the N64's 4:3 screen on
 // the port's wide one: NARROW or WIDE. The N64 has no use for it.

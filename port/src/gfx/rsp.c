@@ -181,6 +181,7 @@ static int f_ProjectionLoads;
 #define OBJECT_MATRIX_MAX 4096
 typedef struct ObjectRecord {
     uint32_t id;
+    int repeat; // How many objects of its id the frame drew before it
     int first; // Its first matrix's index among the frame's
     int count;
 } ObjectRecord;
@@ -197,6 +198,13 @@ typedef struct ObjectFrame {
 static ObjectFrame f_ObjectFrames[2];
 static uint32_t f_ObjectId;
 static int f_ObjectLoads;
+// The objects that this task has begun, in order, to tell apart those that
+// share an id by how many of it came before, in the real run and replays
+static uint32_t f_TaskObjectIds[OBJECT_RECORD_MAX];
+static int f_TaskObjectCount;
+static int f_ObjectRepeat;
+// Whether this frame records the matrices of the object begun
+static bool f_IsObjectRecorded;
 // How far an object may move between frames and still be blended: its
 // turn's rows a share of their size, and its place in its own units
 #define OBJECT_TURN_MAX 0.5f
@@ -218,25 +226,56 @@ void BeginRspFrame(void) {
 // Starts the matrices of the object id, or ends an object's for 0
 static void BeginObject(uint32_t id) {
     ObjectFrame *frame = &f_ObjectFrames[f_ThisFrameRecord];
+    int i;
 
     f_ObjectId = id;
     f_ObjectLoads = 0;
-    if (id != 0 && f_IsRecordingCameras && frame->objectCount < OBJECT_RECORD_MAX) {
+    f_ObjectRepeat = 0;
+    f_IsObjectRecorded = false;
+    if (id == 0) {
+        return;
+    }
+
+    if (id & PC_GFX_TAG_OBJECT_SHARED) {
+        // The draws that share an id share one object, which the frame
+        // records once
+        for (i = 0; i < frame->objectCount; i++) {
+            if (frame->objects[i].id == id) {
+                return;
+            }
+        }
+    }
+    else {
+        for (i = 0; i < f_TaskObjectCount; i++) {
+            if (f_TaskObjectIds[i] == id) {
+                f_ObjectRepeat++;
+            }
+        }
+
+        if (f_TaskObjectCount < OBJECT_RECORD_MAX) {
+            f_TaskObjectIds[f_TaskObjectCount++] = id;
+        }
+    }
+
+    if (f_IsRecordingCameras && frame->objectCount < OBJECT_RECORD_MAX) {
         ObjectRecord *object = &frame->objects[frame->objectCount++];
 
         object->id = id;
+        object->repeat = f_ObjectRepeat;
         object->first = frame->matrixCount;
         object->count = 0;
+        f_IsObjectRecorded = true;
     }
 }
 
-// The last frame's matrices of the object id, or NULL
-static const ObjectRecord *FindLastObject(uint32_t id) {
+// The last frame's matrices of the object id, drawn after repeat others
+// of its id, or NULL
+static const ObjectRecord *FindLastObject(uint32_t id, int repeat) {
     const ObjectFrame *last = &f_ObjectFrames[f_ThisFrameRecord ^ 1];
     int i;
 
     for (i = 0; i < last->objectCount; i++) {
-        if (last->objects[i].id == id) {
+        if (last->objects[i].id == id && last->objects[i].repeat == repeat) {
             return &last->objects[i];
         }
     }
@@ -287,9 +326,7 @@ static void TweenObjectMatrix(Matrix matrix) {
         return;
     }
 
-    if (f_IsRecordingCameras && frame->objectCount != 0 &&
-        frame->objects[frame->objectCount - 1].id == f_ObjectId &&
-        frame->matrixCount < OBJECT_MATRIX_MAX) {
+    if (f_IsObjectRecorded && frame->matrixCount < OBJECT_MATRIX_MAX) {
         SDL_memcpy(frame->matrices[frame->matrixCount++], matrix, sizeof(Matrix));
         frame->objects[frame->objectCount - 1].count++;
     }
@@ -298,7 +335,7 @@ static void TweenObjectMatrix(Matrix matrix) {
         return;
     }
 
-    before = FindLastObject(f_ObjectId);
+    before = FindLastObject(f_ObjectId, f_ObjectRepeat);
     if (before == NULL || index >= before->count ||
         !IsSameObjectPose(last->matrices[before->first + index], matrix)) {
         return;
@@ -872,10 +909,20 @@ static void ModifyVertex(uint32_t w0, uint32_t value) {
             vertex->texCoord[0] = (float)(int16_t)(value >> 16) / TEXEL_FRACTION;
             vertex->texCoord[1] = (float)(int16_t)value / TEXEL_FRACTION;
             break;
-        case G_MWO_POINT_XYSCREEN:
-            vertex->screen[0] = (float)(int16_t)(value >> 16) / 4.0f * vertex->screen[3];
-            vertex->screen[1] = (float)(int16_t)value / 4.0f * vertex->screen[3];
+        case G_MWO_POINT_XYSCREEN: {
+            // A tween takes the point back by its share of how far the game
+            // says it moved
+            float back = RspTweenBack();
+            int xMove;
+            int yMove;
+
+            GetRdpTweenMove(&xMove, &yMove);
+            vertex->screen[0] =
+                ((float)(int16_t)(value >> 16) - ((float)xMove * back)) / 4.0f * vertex->screen[3];
+            vertex->screen[1] =
+                ((float)(int16_t)value - ((float)yMove * back)) / 4.0f * vertex->screen[3];
             break;
+        }
         case G_MWO_POINT_ZSCREEN:
             vertex->screen[2] =
                 (float)(value >> 16) / (DEPTH_SCALE_MAX * 32.0f) * vertex->screen[3];
@@ -1174,6 +1221,9 @@ void RunRspTask(const Gfx *displayList) {
     f_IsLastVerticesNext = false;
     f_ObjectId = 0;
     f_ObjectLoads = 0;
+    f_ObjectRepeat = 0;
+    f_IsObjectRecorded = false;
+    f_TaskObjectCount = 0;
     stack[0] = OpenDisplayList(displayList);
     while (depth >= 0 && commandBudget-- != 0) {
         DisplayList *list = &stack[depth];

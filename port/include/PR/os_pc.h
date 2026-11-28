@@ -179,6 +179,8 @@ void osPcPreempt(void);
 #define PC_GFX_TAG_OBJECT(id) (0x4F000000u | ((u32)(id) & 0xFFFFFFu))
 #define PC_GFX_TAG_OBJECT_MASK 0xFF000000u
 #define PC_GFX_TAG_OBJECT_BASE 0x4F000000u
+/* Set in an id that many draws share, as one object */
+#define PC_GFX_TAG_OBJECT_SHARED 0x800000u
 #define PC_GFX_TAG_NARROW 0x4E415257u
 #define PC_GFX_TAG_WIDE 0x57494431u
 

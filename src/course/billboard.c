@@ -301,6 +301,12 @@ void SortBillboardsByDepth(void) {
         (f_BillboardTextures[textureIndex].loadMode == TEXTURE_LOADED_ON_DEMAND) && \
         (f_BillboardTextures[textureIndex].pixels != NULL))
 
+#ifdef TARGET_PC
+// The object that the billboards' turn toward the view belongs to, for the
+// view being drawn
+static s32 f_PcBillboardObject = TWEEN_OBJECT_SHARED | TWEEN_OBJECT_BILLBOARD;
+#endif
+
 void DrawBillboard(
     Gfx **displayListHead,
     Billboard *billboard,
@@ -365,7 +371,9 @@ void DrawBillboard(
     }
 
     gSPMatrix(gfx++, &transform->translation, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_PUSH);
+    TweenObject(gfx, f_PcBillboardObject);
     gSPMatrix(gfx++, &matrices->billboard, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
+    TweenObjectEnd(gfx);
     gSPMatrix(gfx++, &transform->scale, G_MTX_MODELVIEW | G_MTX_MUL | G_MTX_NOPUSH);
     gDPPipeSync(gfx++);
     gSPVertex(gfx++, DrawnShapeVertices(billboard->shapeIndex), QUAD_VERTEX_COUNT, 0);
@@ -500,6 +508,9 @@ void DrawBillboards(CameraMatrices *matrices, s32 cameraIndex) {
         ballDepth = VIEW_DEPTH_BALL_HIDDEN;
     }
 
+#ifdef TARGET_PC
+    f_PcBillboardObject = TWEEN_OBJECT_SHARED | (TWEEN_OBJECT_BILLBOARD + cameraIndex);
+#endif
     SortBillboardsByDepth();
 
     f_LoadedTextureIndex = NO_TEXTURE_LOADED;
@@ -634,6 +645,10 @@ void DrawFadingBillboards(CameraMatrices *matrices, s32 cameraIndex) {
     if (AreBillboardsHidden()) {
         return;
     }
+
+#ifdef TARGET_PC
+    f_PcBillboardObject = TWEEN_OBJECT_SHARED | (TWEEN_OBJECT_BILLBOARD + cameraIndex);
+#endif
 
     gDPPipeSync(gfx++);
     gDPPipeSync(gfx++);

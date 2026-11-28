@@ -1777,6 +1777,56 @@ typedef struct GridScreenPoint {
 // The grid's rows cross the aim and scroll towards the target while the grid
 // shows; a fading grid keeps the heights it last sampled. Each line is a run
 // of screen-space quads between neighboring points, tinted by their slopes.
+#ifdef TARGET_PC
+// Where each of the green grid's points was last drawn on the screen, in
+// quarter pixels, and how far it moved since, for the frames drawn between
+// two of the game's to move the grid smoothly
+static s32 f_PcGridLastX[GREEN_GRID_POINT_COUNT];
+static s32 f_PcGridLastY[GREEN_GRID_POINT_COUNT];
+static Boolean f_PcHasGridLast[GREEN_GRID_POINT_COUNT];
+static s32 f_PcGridMoveX[GREEN_GRID_POINT_COUNT];
+static s32 f_PcGridMoveY[GREEN_GRID_POINT_COUNT];
+// Past this many quarter pixels, the view or the grid jumped
+#    define GRID_MOVE_CUT (64 * QUARTER_PIXELS_PER_PIXEL)
+
+// Notes how far the grid's point moved on the screen, or that it's unseen
+static void NoteGridPointMove(s32 point, s32 x, s32 y, Boolean isShown) {
+    s32 xMove = x - f_PcGridLastX[point];
+    s32 yMove = y - f_PcGridLastY[point];
+
+    if (!isShown || !f_PcHasGridLast[point] || xMove > GRID_MOVE_CUT ||
+        xMove < -GRID_MOVE_CUT || yMove > GRID_MOVE_CUT || yMove < -GRID_MOVE_CUT) {
+        xMove = 0;
+        yMove = 0;
+    }
+
+    f_PcGridMoveX[point] = xMove;
+    f_PcGridMoveY[point] = yMove;
+    f_PcGridLastX[point] = x;
+    f_PcGridLastY[point] = y;
+    f_PcHasGridLast[point] = isShown;
+}
+
+// Sets how far the grid's point moved, where it can't be told from where it
+// was last drawn
+static void SetGridPointMove(s32 point, s32 xMove, s32 yMove) {
+    if (xMove > GRID_MOVE_CUT || xMove < -GRID_MOVE_CUT || yMove > GRID_MOVE_CUT ||
+        yMove < -GRID_MOVE_CUT) {
+        xMove = 0;
+        yMove = 0;
+    }
+
+    f_PcGridMoveX[point] = xMove;
+    f_PcGridMoveY[point] = yMove;
+}
+
+// Tags the corner that follows with how far the grid's point moved
+static void TagGridPointMove(Gfx **gfx, s32 point) {
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_X, f_PcGridMoveX[point]));
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, f_PcGridMoveY[point]));
+}
+#endif
+
 void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
     Vec3 points[GREEN_GRID_POINT_COUNT];
     GridScreenPoint screenPoints[GREEN_GRID_POINT_COUNT];
@@ -1815,6 +1865,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
     f32 originZ;
     f32 scrollX;
     f32 scrollZ;
+#ifdef TARGET_PC
+    f32 pcLastScroll;
+#endif
     f32 height;
     f32 deltaX;
     f32 deltaY;
@@ -1897,6 +1950,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
     // forwardX and forwardZ hold the row's step from here
     forwardX = -cosf(yaw) * rowSpacing;
     forwardZ = -sinf(yaw) * rowSpacing;
+#ifdef TARGET_PC
+    pcLastScroll = f_GreenGridScroll;
+#endif
     if (g_RoundHud.greenGridState == GREEN_GRID_SHOWN) {
         f_GreenGridScroll -= GREEN_GRID_SCROLL_STEP;
         if (rowCount != GREEN_GRID_ROW_COUNT_MAX) {
@@ -1995,9 +2051,45 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                 screenPoints[GridPointIndex(row, column)].isVisible = TRUE;
                 screenPoints[GridPointIndex(row, column)].depth =
                     projected.depth - (projected.depthStep * GREEN_GRID_DEPTH_BIAS);
+#ifdef TARGET_PC
+                NoteGridPointMove(
+                    GridPointIndex(row, column),
+                    screenPoints[GridPointIndex(row, column)].x,
+                    screenPoints[GridPointIndex(row, column)].y,
+                    TRUE
+                );
+                // When the scroll wraps, a scrolled row's line is the next
+                // one along, which was a scroll step further on
+                if (f_GreenGridScroll > pcLastScroll && row != 0 && row != rowCount - 1 &&
+                    !(f_GreenGridScroll < 0.0f && row == 1)) {
+                    ScreenPoint before;
+
+                    if (ProjectPoint(
+                            (points[GridPointIndex(row, column)][AXIS_X] +
+                                (forwardX * GREEN_GRID_SCROLL_STEP)) *
+                                COURSE_TO_WORLD_SCALE,
+                            points[GridPointIndex(row, column)][AXIS_Y] * COURSE_TO_WORLD_SCALE,
+                            (points[GridPointIndex(row, column)][AXIS_Z] +
+                                (forwardZ * GREEN_GRID_SCROLL_STEP)) *
+                                COURSE_TO_WORLD_SCALE,
+                            &before
+                        ) < 0) {
+                        SetGridPointMove(
+                            GridPointIndex(row, column),
+                            screenPoints[GridPointIndex(row, column)].x -
+                                (before.x * QUARTER_PIXELS_PER_PIXEL),
+                            screenPoints[GridPointIndex(row, column)].y -
+                                (before.y * QUARTER_PIXELS_PER_PIXEL)
+                        );
+                    }
+                }
+#endif
             }
             else {
                 screenPoints[GridPointIndex(row, column)].isVisible = FALSE;
+#ifdef TARGET_PC
+                NoteGridPointMove(GridPointIndex(row, column), 0, 0, FALSE);
+#endif
             }
 
             height = points[GridPointIndex(row, column)][AXIS_Y] - center[AXIS_Y];
@@ -2095,6 +2187,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                 deltaY *= scale;
                 SetGreenGridTint(slopes[GridPointIndex(drawnRow, drawnColumn)]);
                 if (drawnColumn & 1) {
+#ifdef TARGET_PC
+                    TagGridPointMove(&gfx, GridPointIndex(drawnRow, drawnColumn));
+#endif
                     gSPModifyVertex(
                         gfx++,
                         2,
@@ -2104,6 +2199,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                             screenPoints[GridPointIndex(drawnRow, drawnColumn)].y
                         )
                     );
+#ifdef TARGET_PC
+                    TagGridPointMove(&gfx, GridPointIndex(drawnRow, drawnColumn));
+#endif
                     gSPModifyVertex(
                         gfx++,
                         3,
@@ -2148,6 +2246,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                     }
                 }
                 else {
+#ifdef TARGET_PC
+                    TagGridPointMove(&gfx, GridPointIndex(drawnRow, drawnColumn));
+#endif
                     gSPModifyVertex(
                         gfx++,
                         0,
@@ -2157,6 +2258,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                             screenPoints[GridPointIndex(drawnRow, drawnColumn)].y
                         )
                     );
+#ifdef TARGET_PC
+                    TagGridPointMove(&gfx, GridPointIndex(drawnRow, drawnColumn));
+#endif
                     gSPModifyVertex(
                         gfx++,
                         1,
@@ -2262,12 +2366,18 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                     G_MWO_POINT_RGBA,
                     RgbaColor(red, green, blue, f_GreenGridAlpha)
                 );
+#ifdef TARGET_PC
+                TagGridPointMove(&gfx, point);
+#endif
                 gSPModifyVertex(
                     gfx++,
                     0,
                     G_MWO_POINT_XYSCREEN,
                     ScreenPointWord(screenPoints[point].x, screenPoints[point].y)
                 );
+#ifdef TARGET_PC
+                TagGridPointMove(&gfx, point);
+#endif
                 gSPModifyVertex(
                     gfx++,
                     1,
@@ -2277,6 +2387,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                         screenPoints[point].y + (s32)deltaX
                     )
                 );
+#ifdef TARGET_PC
+                TagGridPointMove(&gfx, point + columnCount);
+#endif
                 gSPModifyVertex(
                     gfx++,
                     2,
@@ -2286,6 +2399,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                         screenPoints[point + columnCount].y
                     )
                 );
+#ifdef TARGET_PC
+                TagGridPointMove(&gfx, point + columnCount);
+#endif
                 gSPModifyVertex(
                     gfx++,
                     3,
@@ -2316,6 +2432,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
         PhysicalAddress(&matrices->projection),
         G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION
     );
+#ifdef TARGET_PC
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
+#endif
     gSPPopMatrix(gfx++, G_MTX_MODELVIEW);
     *displayListHead = gfx;
 }
@@ -2354,6 +2473,46 @@ void ResetBallTrail(void) {
 // Draws the ball's trail through its recent positions as screen-space quads
 // that fade out with age. While g_BallTrailState is BALL_TRAIL_RECORDING it
 // also adds the ball's current position.
+#ifdef TARGET_PC
+// Where each of the trail's positions was last drawn on the screen, in
+// quarter pixels, and how far each of its points, newest first, moved since,
+// for the frames drawn between two of the game's to move the trail smoothly;
+// past TRAIL_MOVE_CUT quarter pixels the view jumped
+static s32 f_PcTrailLastX[BALL_TRAIL_LENGTH];
+static s32 f_PcTrailLastY[BALL_TRAIL_LENGTH];
+static Boolean f_PcHasTrailLast[BALL_TRAIL_LENGTH];
+static s32 f_PcTrailMoveX[BALL_TRAIL_LENGTH];
+static s32 f_PcTrailMoveY[BALL_TRAIL_LENGTH];
+#    define TRAIL_MOVE_CUT (64 * QUARTER_PIXELS_PER_PIXEL)
+
+// Notes how far the trail's position index, drawn as its point pointIndex,
+// moved on the screen since the last frame, or that it isn't drawn
+static void NoteTrailPointMove(s32 index, s32 pointIndex, Boolean isShown) {
+    s32 x = f_BallTrailPoints[pointIndex].x;
+    s32 y = f_BallTrailPoints[pointIndex].y;
+    s32 xMove = x - f_PcTrailLastX[index];
+    s32 yMove = y - f_PcTrailLastY[index];
+
+    if (!isShown || !f_PcHasTrailLast[index] || xMove > TRAIL_MOVE_CUT ||
+        xMove < -TRAIL_MOVE_CUT || yMove > TRAIL_MOVE_CUT || yMove < -TRAIL_MOVE_CUT) {
+        xMove = 0;
+        yMove = 0;
+    }
+
+    f_PcTrailMoveX[pointIndex] = xMove;
+    f_PcTrailMoveY[pointIndex] = yMove;
+    f_PcTrailLastX[index] = x;
+    f_PcTrailLastY[index] = y;
+    f_PcHasTrailLast[index] = isShown;
+}
+
+// Tags the corners that follow with how far the trail's point moved
+static void TagTrailPointMove(Gfx **gfx, s32 pointIndex) {
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_X, f_PcTrailMoveX[pointIndex]));
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, f_PcTrailMoveY[pointIndex]));
+}
+#endif
+
 void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
     Gfx *gfx = *displayListHead;
     ScreenPoint point;
@@ -2377,6 +2536,10 @@ void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
                 (g_PinVertexScale * BALL_TRAIL_DROP);
             f_BallTrail[f_BallTrailHead][AXIS_Z] =
                 g_TurnBallSimulation.position[AXIS_Z] * COURSE_TO_WORLD_SCALE;
+#ifdef TARGET_PC
+            // A new position, which has no last place on the screen
+            f_PcHasTrailLast[f_BallTrailHead] = FALSE;
+#endif
         }
 
         if (g_IsCupViewShown != TRUE) {
@@ -2397,9 +2560,15 @@ void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
                     f_BallTrailPoints[pointIndex].y = point.y * QUARTER_PIXELS_PER_PIXEL;
                     f_BallTrailPoints[pointIndex].depth = point.depth -
                         (point.depthStep * (g_PinVertexScale * BALL_TRAIL_DEPTH_BIAS));
+#ifdef TARGET_PC
+                    NoteTrailPointMove(index, pointIndex, TRUE);
+#endif
                 }
                 else {
                     f_BallTrailPoints[pointIndex].depth = BALL_TRAIL_HIDDEN;
+#ifdef TARGET_PC
+                    NoteTrailPointMove(index, pointIndex, FALSE);
+#endif
                 }
             }
 
@@ -2476,6 +2645,9 @@ void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
                             G_MWO_POINT_RGBA,
                             BallTrailSegmentColor(pointIndex)
                         );
+#ifdef TARGET_PC
+                        TagTrailPointMove(&gfx, pointIndex);
+#endif
                         gSPModifyVertex(
                             gfx++,
                             0,
@@ -2494,6 +2666,9 @@ void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
                                 f_BallTrailPoints[pointIndex].y + (s32)deltaX
                             )
                         );
+#ifdef TARGET_PC
+                        TagTrailPointMove(&gfx, pointIndex + 1);
+#endif
                         gSPModifyVertex(
                             gfx++,
                             2,
@@ -2513,6 +2688,9 @@ void DrawBallTrail(Gfx **displayListHead, CameraMatrices *matrices) {
                             )
                         );
                         gSP2Triangles(gfx++, 1, 0, 2, 0, 1, 2, 3, 0);
+#ifdef TARGET_PC
+                        gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
+#endif
                     }
                 }
             }

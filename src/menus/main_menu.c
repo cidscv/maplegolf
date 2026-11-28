@@ -6618,6 +6618,7 @@ void DrawMenuCharacters(Gfx **displayListHead) {
             PhysicalAddress(&f_MenuCharacterProjection),
             G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION
         );
+        TweenObject(gfx, TWEEN_OBJECT_MENU_CHARACTER + slot);
         gSPMatrix(
             gfx++,
             PhysicalAddress(&f_MenuCharacterTransforms[slot][g_DrawBufferIndex]),
@@ -6627,6 +6628,7 @@ void DrawMenuCharacters(Gfx **displayListHead) {
         DrawCharacter(slot);
         *displayListHead = g_DisplayListHead;
         gfx = *displayListHead;
+        TweenObjectEnd(gfx);
         AnimateCharacter(slot);
     }
 }
@@ -6927,6 +6929,7 @@ void DrawAnimationViewer(Gfx **displayListHead) {
         PhysicalAddress(&f_ViewerProjection),
         G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION
     );
+    TweenObject(gfx, TWEEN_OBJECT_MENU_CHARACTER + f_ViewerCharacterSlot);
     gSPMatrix(
         gfx++,
         PhysicalAddress(&f_ViewerTransforms[g_DrawBufferIndex]),
@@ -6937,6 +6940,7 @@ void DrawAnimationViewer(Gfx **displayListHead) {
     DrawCharacter(f_ViewerCharacterSlot);
     *displayListHead = g_DisplayListHead;
     gfx = *displayListHead;
+    TweenObjectEnd(gfx);
 }
 
 // Draws the course select, or the bet settings and the handicaps' columns as

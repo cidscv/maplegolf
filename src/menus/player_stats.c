@@ -1447,6 +1447,7 @@ void DrawHandicaps(
             PhysicalAddress(&f_HandicapGolfersProjection),
             G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION
         );
+        TweenObject(gfx, TWEEN_OBJECT_MENU_CHARACTER + playerIndex);
         gSPMatrix(
             gfx++,
             PhysicalAddress(&f_HandicapGolferTransforms[playerIndex][g_DrawBufferIndex]),
@@ -1459,6 +1460,7 @@ void DrawHandicaps(
         DrawCharacter(playerIndex);
         *displayListHead = g_DisplayListHead;
         gfx = *displayListHead;
+        TweenObjectEnd(gfx);
         AnimateCharacter(playerIndex);
     }
 

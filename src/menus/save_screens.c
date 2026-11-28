@@ -2948,6 +2948,7 @@ void DrawSavedGolfers(Gfx **displayListHead) {
             PhysicalAddress(&f_SavedGolfersProjection),
             G_MTX_NOPUSH | G_MTX_LOAD | G_MTX_PROJECTION
         );
+        TweenObject(gfx, TWEEN_OBJECT_MENU_CHARACTER + playerIndex);
         gSPMatrix(
             gfx++,
             PhysicalAddress(&f_SavedGolferTransforms[playerIndex][g_DrawBufferIndex]),
@@ -2958,6 +2959,7 @@ void DrawSavedGolfers(Gfx **displayListHead) {
         DrawCharacter(playerIndex);
         *displayListHead = g_DisplayListHead;
         gfx = *displayListHead;
+        TweenObjectEnd(gfx);
     }
 }
 

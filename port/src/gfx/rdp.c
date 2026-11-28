@@ -228,6 +228,11 @@ void SetRdpSpriteShift(int shift) {
     f_SpriteShift = shift;
 }
 
+void GetRdpTweenMove(int *x, int *y) {
+    *x = f_TweenMove.x;
+    *y = f_TweenMove.y;
+}
+
 void SetRdpTweenMove(int field, int value) {
     switch (field) {
         case PC_TWEEN_MOVE_X:

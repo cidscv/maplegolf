@@ -92,6 +92,9 @@ void SetRdpSpriteShift(int shift);
 // the game's PC_TWEEN_MOVE_* fields, for the frames drawn between the two
 // to take back; PC_TWEEN_MOVE_NONE ends them
 void SetRdpTweenMove(int field, int value);
+// How far, in quarter pixels, the game says the parts drawn now moved since
+// the last frame, which a tween takes them back by its share
+void GetRdpTweenMove(int *x, int *y);
 
 // Runs one RDP command, other than the texture rectangles, which need the
 // two words that follow them in the display list

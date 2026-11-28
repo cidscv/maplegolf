@@ -427,6 +427,7 @@ void DrawMatchResult(Gfx **displayListHead) {
             scale[AXIS_Z] = RESULT_CHARACTER_SCALE;
             BuildTransformMatrix(matrix, rotation, translation, scale);
             ConvertMatrixToFixed(matrix, &f_ResultCharacterMatrices[playerIndex]);
+            TweenObject(gfx, TWEEN_OBJECT_MENU_CHARACTER + playerIndex);
             gSPMatrix(
                 gfx++,
                 PhysicalAddress(&f_ResultCharacterMatrices[playerIndex]),
@@ -436,6 +437,7 @@ void DrawMatchResult(Gfx **displayListHead) {
             DrawCharacter(playerIndex);
             *displayListHead = g_DisplayListHead;
             gfx = *displayListHead;
+            TweenObjectEnd(gfx);
         }
 
         AnimateAllCharacters();
