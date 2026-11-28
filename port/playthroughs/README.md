@@ -46,18 +46,31 @@ the Windows build under Wine match the recordings. A save holds only what
 the game keeps, so a match doesn't prove that every frame drew the same.
 To check a frame, add `--screenshot PATH`.
 
-### Why a replay in real time can differ
+### Compare every frame
 
-Compare saves only from headless replays. A replay in a window, or on a
-phone, can end differently, and session 03's does, the same way on every
-host tried.
+To compare two replays frame by frame, add `--state-log PATH` to each.
+The log has a line for each of the game's frames: its number, a hash of
+the game's state, and hashes of the state's parts, which the first line
+names. The first line that differs is the frame where the replays went
+their separate ways, and the hashes that differ say in what:
 
-The thread that builds a hole runs while the game's thread waits for a
-retrace, and both take numbers from the C library's random number
-generator. Which of them takes a number first depends on how long the
-frames take. In session 03, in real time, the builder takes the numbers
-for a hole's ground a frame later. From then on, each thread gets other
-numbers: other raindrops, and in the end another save.
+```sh
+diff 01-headless.log 01-window.log | head -3
+```
+
+### Replays in real time
+
+A replay in a window plays out as it does headless: before each retrace,
+the port waits until the game's threads are done with the last one. Then
+the thread that builds a hole, and the game's thread, which both take
+numbers from the C library's random number generator, take them in the
+same order however long the host takes over each frame. Sessions 22 to 25
+in a window, at 144 frames a second and 16:9, log the same state on every
+frame as headless at 4:3 and 21:9. Online play depends on this.
+
+Before, a window didn't wait, and session 03's replay in real time took
+the numbers for a hole's ground a frame later, and ended with another
+save. A host too slow for the game now slows it down instead.
 
 ## Record a session
 

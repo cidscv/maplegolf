@@ -667,6 +667,9 @@ void HandleGfxRetrace(s32 pendingTaskCount) {
 
                 g_FrameCount++;
                 f_FramesThisSecond++;
+#ifdef TARGET_PC
+                osPcEndGameFrame();
+#endif
                 if (g_FrameStepState == FRAME_STEP_ONE_FRAME) {
                     g_FrameStepState = FRAME_STEP_PAUSED;
                 }

@@ -25,3 +25,7 @@ int KmcRandom(void) {
 void SeedKmcRandom(unsigned int seed) {
     f_RandomState = seed;
 }
+
+unsigned int GetKmcRandomState(void) {
+    return f_RandomState;
+}

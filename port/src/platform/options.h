@@ -19,6 +19,7 @@ typedef struct Options {
     int screenshotTween; // The tween that it saves, or -1 for the frame
     const char *inputScriptPath;
     const char *recordingPath;
+    const char *stateLogPath; // For the game's state hashes, a line a frame
     int renderScale; // 0 to choose from the display
     int renderHeight; // In pixels, or 0 to take renderScale's
     bool hasAspect; // Whether aspect was given, over the setting's

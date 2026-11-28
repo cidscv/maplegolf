@@ -19,7 +19,7 @@ static void PrintUsage(const char *program) {
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--screenshot-tween N] "
         "[--input-script PATH] "
-        "[--record PATH] [--version] [ROM]",
+        "[--record PATH] [--state-log PATH] [--version] [ROM]",
         program
     );
 }
@@ -131,6 +131,9 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         }
         else if (SDL_strcmp(argument, "--record") == 0 && i + 1 < argc) {
             options->recordingPath = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--state-log") == 0 && i + 1 < argc) {
+            options->stateLogPath = argv[++i];
         }
         else if (SDL_strcmp(argument, "--headless") == 0) {
             options->isHeadless = true;

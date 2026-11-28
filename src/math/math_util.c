@@ -81,6 +81,12 @@ s32 NextRandom(void) {
     return f_RandomSeed = NextRandomSeed(f_RandomSeed);
 }
 
+#ifdef TARGET_PC
+s32 PcGetRandomSeed(void) {
+    return f_RandomSeed;
+}
+#endif
+
 f32 Length2D(f32 x, f32 y) {
     return sqrtf((x * x) + (y * y));
 }

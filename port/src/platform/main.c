@@ -54,6 +54,7 @@
 #include "save_memory.h"
 #include "sdl_gpu_backend.h"
 #include "stall_watch.h"
+#include "port/state_log.h"
 #include "camera/view_projection.h"
 #include "system/rom_arrays.h"
 #include "version.h"
@@ -1094,13 +1095,18 @@ static void PresentUntil(Uint64 end) {
 }
 
 // Raises the retraces at their own pace, whatever the display's rate. After
-// a stall the clock starts afresh rather than rush the game to catch up. In
-// lockstep, each retrace instead waits for the game to finish with it, so
-// that the game sees every one, wherever the host is slow, and the next
-// follows at once: what the game computes doesn't depend on the clock, which
-// only its debugging meters read. A run in real time logs its stalls, and
-// pauses, if the settings say so, while the window is unfocused. Returns the
-// retraces raised.
+// a stall the clock starts afresh rather than rush the game to catch up.
+// Every retrace finds the game done with the one before: in lockstep, each
+// waits for the game to finish with it, and the next follows at once; in
+// real time, each waits, if it must, for the game to finish with the one
+// before. Then the threads that share the C library's random numbers, as
+// the game's and the hole builder's do, take them in the same order on
+// every host, and what the game computes doesn't depend on the clock, which
+// only its debugging meters read. So a run in real time plays out as the
+// same input does headless, or on another machine, which online play needs.
+// A host too slow for the game slows it down, rather than skip its frames.
+// A run in real time logs its stalls, and pauses, if the settings say so,
+// while the window is unfocused. Returns the retraces raised.
 static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
     const Uint64 period = SDL_NS_PER_SECOND / RETRACES_PER_SECOND;
     Uint64 next = SDL_GetTicksNS();
@@ -1109,9 +1115,7 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
 
     // The game boots to its first wait before the first retrace, so that it
     // sees that retrace however long the host takes to get to it
-    if (isLockstep) {
-        (void)AwaitGameInLockstep(LOCKSTEP_BOOT, PollQuitEvents);
-    }
+    (void)AwaitGameInLockstep(LOCKSTEP_BOOT, PollQuitEvents);
 
     StartStallWatch(&stallWatch, next, CountGameFrames());
 
@@ -1141,6 +1145,10 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         }
 
         UpdateControllers();
+
+        if (!isLockstep && !AwaitGameInLockstep(frameCount - 1, PollQuitEvents)) {
+            break;
+        }
 
         f_ShownFramebuffer = PcRaiseRetrace();
         if (isLockstep) {
@@ -1253,6 +1261,7 @@ static bool ShutDown(
         _Exit(EXIT_FAILURE);
     }
 
+    StopStateLog();
     RecordFirstPort(NULL);
     if (!CloseInputRecorder(f_Recorder)) {
         SDL_Log("The input recording is incomplete: a write failed");
@@ -1397,6 +1406,12 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
+    if (!StartStateLog(options.stateLogPath)) {
+        (void)CloseInputRecorder(f_Recorder);
+        FreeInputScript(script);
+        return EXIT_FAILURE;
+    }
+
     // Without a window, the GPU still needs a video driver, but not a
     // display; and the game's sound still plays, but to no speakers, as a
     // headless run is a test's
@@ -1426,6 +1441,7 @@ int main(int argc, char *argv[]) {
         }
 
         (void)CloseInputRecorder(f_Recorder);
+        StopStateLog();
         FreeInputScript(script);
         SDL_Quit();
         return EXIT_FAILURE;
@@ -1439,6 +1455,7 @@ int main(int argc, char *argv[]) {
             NULL
         );
         (void)CloseInputRecorder(f_Recorder);
+        StopStateLog();
         FreeInputScript(script);
         SDL_Quit();
         return EXIT_FAILURE;

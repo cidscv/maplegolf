@@ -3,6 +3,7 @@
 
 add_library(mg64_ultra STATIC
     clock.c
+    game_frame.c
     init.c
     memory.c
     message.c

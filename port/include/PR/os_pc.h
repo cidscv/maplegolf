@@ -133,6 +133,13 @@ void osPcPreempt(void);
 #define osPcIsPreemptPending() __atomic_load_n(&osPcPreemptPending, __ATOMIC_RELAXED)
 #define osPcReachPreemptionPoint() (osPcIsPreemptPending() ? osPcPreempt() : (void)0)
 
+/* The game calls this at the end of each of its frames, once it has read
+   the controllers, updated and drawn, and the platform's hook, if it set
+   one, runs there on the game's thread: it may read the game's state, which
+   nothing else changes until the next frame. */
+void osPcEndGameFrame(void);
+void osPcSetGameFrameHook(void (*hook)(void));
+
 /* Tags that the game's display lists carry, in G_NOOP commands, for the
    port's renderer alone. Between the two, texture rectangles across the
    screen repeat their texture on into a wide screen's margins, as the
