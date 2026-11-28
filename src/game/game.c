@@ -2626,6 +2626,9 @@ s32 DrawGame(void) {
                                 cameraMode != CAMERA_MODE_FREE_LOOK) {
                                 if (!IsGameFlagSet(GAME_FLAG_HIDE_GOLF_BALLS) &&
                                     g_IsModuleAlive[MODULE_GOLF_BALLS]) {
+#ifdef TARGET_PC
+                                    g_PcGolfBallView = cameraIndex;
+#endif
                                     DrawGolfBalls(matrices);
                                 }
 
@@ -2742,6 +2745,9 @@ s32 DrawGame(void) {
             }
 
             if (g_IsModuleAlive[MODULE_GOLF_BALLS]) {
+#ifdef TARGET_PC
+                g_PcGolfBallView = cameraIndex;
+#endif
                 DrawGolfBalls(matrices);
             }
 

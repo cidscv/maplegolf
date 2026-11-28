@@ -2404,6 +2404,7 @@ void DrawCharacterAndShadow(CameraMatrices *matrices, s32 cameraIndex, s32 slotI
         guMtxL2F(projection, &matrices->projection);
         projection[3][2] -= SHADOW_DEPTH_OFFSET;
         guMtxF2L(projection, &f_ShadowProjections[slotIndex][g_DrawBufferIndex]);
+        TweenObject(gfx, TWEEN_OBJECT_CHARACTER + slotIndex);
         gSPMatrix(
             gfx++,
             &f_ShadowProjections[slotIndex][g_DrawBufferIndex],
@@ -2488,6 +2489,7 @@ void DrawCharacterAndShadow(CameraMatrices *matrices, s32 cameraIndex, s32 slotI
         DrawCharacter(slotIndex);
         gfx = g_DisplayListHead;
         gSPPopMatrix(gfx++, G_MTX_MODELVIEW);
+        TweenObjectEnd(gfx);
         slot->reusesLastMatrices = FALSE;
         gDPPipeSync(gfx++);
         gDPSetTextureLUT(gfx++, G_TT_NONE);

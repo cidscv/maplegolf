@@ -175,6 +175,33 @@ static bool f_IsRecordingCameras;
 static float f_TweenBlend = -1.0f;
 static int f_ProjectionLoads;
 
+// The objects' modelview matrices that a frame loads: each object's, by
+// its id, in the order that it loaded them
+#define OBJECT_RECORD_MAX 128
+#define OBJECT_MATRIX_MAX 4096
+typedef struct ObjectRecord {
+    uint32_t id;
+    int first; // Its first matrix's index among the frame's
+    int count;
+} ObjectRecord;
+
+typedef struct ObjectFrame {
+    int objectCount;
+    int matrixCount;
+    ObjectRecord objects[OBJECT_RECORD_MAX];
+    Matrix matrices[OBJECT_MATRIX_MAX];
+} ObjectFrame;
+
+// The last frame's objects and this one's, as f_CameraRecords; the object
+// that the matrices loaded now belong to, or 0, and how many it has loaded
+static ObjectFrame f_ObjectFrames[2];
+static uint32_t f_ObjectId;
+static int f_ObjectLoads;
+// How far an object may move between frames and still be blended: its
+// turn's rows a share of their size, and its place in its own units
+#define OBJECT_TURN_MAX 0.5f
+#define OBJECT_MOVE_MAX 512.0f
+
 // How far apart two projections may lie, as a share of their size, and
 // still be one camera moving between frames: further apart, the camera has
 // cut, and a tween between them would smear two views together
@@ -183,7 +210,107 @@ static int f_ProjectionLoads;
 void BeginRspFrame(void) {
     f_ThisFrameRecord ^= 1;
     f_CameraRecords[f_ThisFrameRecord].count = 0;
+    f_ObjectFrames[f_ThisFrameRecord].objectCount = 0;
+    f_ObjectFrames[f_ThisFrameRecord].matrixCount = 0;
     f_IsRecordingCameras = true;
+}
+
+// Starts the matrices of the object id, or ends an object's for 0
+static void BeginObject(uint32_t id) {
+    ObjectFrame *frame = &f_ObjectFrames[f_ThisFrameRecord];
+
+    f_ObjectId = id;
+    f_ObjectLoads = 0;
+    if (id != 0 && f_IsRecordingCameras && frame->objectCount < OBJECT_RECORD_MAX) {
+        ObjectRecord *object = &frame->objects[frame->objectCount++];
+
+        object->id = id;
+        object->first = frame->matrixCount;
+        object->count = 0;
+    }
+}
+
+// The last frame's matrices of the object id, or NULL
+static const ObjectRecord *FindLastObject(uint32_t id) {
+    const ObjectFrame *last = &f_ObjectFrames[f_ThisFrameRecord ^ 1];
+    int i;
+
+    for (i = 0; i < last->objectCount; i++) {
+        if (last->objects[i].id == id) {
+            return &last->objects[i];
+        }
+    }
+
+    return NULL;
+}
+
+// Whether two of an object's matrices are it moving a little: its turn's
+// rows change little beside their size, and its place moves little
+static bool IsSameObjectPose(const Matrix before, const Matrix after) {
+    int row;
+    int column;
+
+    for (row = 0; row < 3; row++) {
+        float size = 0.0f;
+        float change = 0.0f;
+
+        for (column = 0; column < 4; column++) {
+            size += SDL_fabsf(after[row][column]) + SDL_fabsf(before[row][column]);
+            change += SDL_fabsf(after[row][column] - before[row][column]);
+        }
+
+        if (change > OBJECT_TURN_MAX * (size * 0.5f) + 1e-4f) {
+            return false;
+        }
+    }
+
+    for (column = 0; column < 3; column++) {
+        if (SDL_fabsf(after[3][column] - before[3][column]) > OBJECT_MOVE_MAX) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// Records a modelview matrix that an object loads, and in a tween, blends
+// it with the same object's from the last frame
+static void TweenObjectMatrix(Matrix matrix) {
+    ObjectFrame *frame = &f_ObjectFrames[f_ThisFrameRecord];
+    const ObjectFrame *last = &f_ObjectFrames[f_ThisFrameRecord ^ 1];
+    const ObjectRecord *before;
+    int index = f_ObjectLoads++;
+    int row;
+    int column;
+
+    if (f_ObjectId == 0) {
+        return;
+    }
+
+    if (f_IsRecordingCameras && frame->objectCount != 0 &&
+        frame->objects[frame->objectCount - 1].id == f_ObjectId &&
+        frame->matrixCount < OBJECT_MATRIX_MAX) {
+        SDL_memcpy(frame->matrices[frame->matrixCount++], matrix, sizeof(Matrix));
+        frame->objects[frame->objectCount - 1].count++;
+    }
+
+    if (f_TweenBlend < 0.0f) {
+        return;
+    }
+
+    before = FindLastObject(f_ObjectId);
+    if (before == NULL || index >= before->count ||
+        !IsSameObjectPose(last->matrices[before->first + index], matrix)) {
+        return;
+    }
+
+    for (row = 0; row < 4; row++) {
+        for (column = 0; column < 4; column++) {
+            float from = last->matrices[before->first + index][row][column];
+
+            matrix[row][column] = from + ((matrix[row][column] - from) * f_TweenBlend);
+        }
+    }
 }
 
 void EndRspFrame(void) {
@@ -265,6 +392,7 @@ static void LoadMatrix(uint32_t parameters, const void *address) {
         }
     }
     else {
+        TweenObjectMatrix(matrix);
         // gSPMatrix flips the push bit for F3DEX2, so a set bit means none
         if (!(parameters & G_MTX_PUSH) && f_Rsp.modelviewTop < MATRIX_STACK_DEPTH - 1) {
             SDL_memcpy(
@@ -1044,6 +1172,8 @@ void RunRspTask(const Gfx *displayList) {
     f_ProjectionLoads = 0;
     f_LastVertices = NULL;
     f_IsLastVerticesNext = false;
+    f_ObjectId = 0;
+    f_ObjectLoads = 0;
     stack[0] = OpenDisplayList(displayList);
     while (depth >= 0 && commandBudget-- != 0) {
         DisplayList *list = &stack[depth];
@@ -1147,6 +1277,9 @@ void RunRspTask(const Gfx *displayList) {
                 if (f_IsLastVerticesNext) {
                     f_LastVertices = (const uint8_t *)w1;
                     f_IsLastVerticesNext = false;
+                }
+                else if (((uint32_t)w1 & PC_GFX_TAG_OBJECT_MASK) == PC_GFX_TAG_OBJECT_BASE) {
+                    BeginObject((uint32_t)w1 & 0xFFFFFFu);
                 }
                 else if ((uint32_t)w1 == PC_GFX_TAG_TWEEN_VERTICES) {
                     f_IsLastVerticesNext = true;

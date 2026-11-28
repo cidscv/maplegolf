@@ -32,6 +32,22 @@ typedef struct RgbColor {
 #    define AnchorHud(gfx, side)
 #endif
 
+// Marks the matrices that follow, up to TweenObjectEnd, as the object id's,
+// a number from 1 that names it from frame to frame, for the port, which
+// moves it smoothly in the frames that it draws between the game's. The
+// N64 has no use for it.
+#ifdef TARGET_PC
+#    define TweenObject(gfx, id) gDPNoOpTag((gfx)++, PC_GFX_TAG_OBJECT(id))
+#    define TweenObjectEnd(gfx) gDPNoOpTag((gfx)++, PC_GFX_TAG_OBJECT(0))
+#else
+#    define TweenObject(gfx, id)
+#    define TweenObjectEnd(gfx)
+#endif
+// The objects' ids, each kind counting from its own base
+#define TWEEN_OBJECT_CHARACTER 0x100
+#define TWEEN_OBJECT_BALL 0x200
+#define TWEEN_OBJECT_PIN 0x300
+
 // Marks what follows, up to WIDE, as keeping to the N64's 4:3 screen on
 // the port's wide one: NARROW or WIDE. The N64 has no use for it.
 #ifdef TARGET_PC

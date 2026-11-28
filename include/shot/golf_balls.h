@@ -22,5 +22,10 @@ Boolean IsAnyBallInCup(void);
 void UpdateGolfBalls(void);
 
 void DrawGolfBalls(CameraMatrices *matrices);
+#ifdef TARGET_PC
+// The view that the next DrawGolfBalls draws for, which keeps each view's
+// last ball positions apart, as a zoomed inset view draws the same balls
+extern s32 g_PcGolfBallView;
+#endif
 
 #endif

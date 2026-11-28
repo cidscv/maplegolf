@@ -172,6 +172,13 @@ void osPcPreempt(void);
    vertices that the next gSPVertex loads, which the frames drawn between
    the two blend toward, as the sky's are */
 #define PC_GFX_TAG_TWEEN_VERTICES 0x56545758u
+/* The modelview matrices that follow, up to an id of 0, belong to the
+   object id: a character, a ball, the pin. The frames drawn between two of
+   the game's blend each with the same object's from the last frame, in the
+   order that it loaded them, so that objects move smoothly. */
+#define PC_GFX_TAG_OBJECT(id) (0x4F000000u | ((u32)(id) & 0xFFFFFFu))
+#define PC_GFX_TAG_OBJECT_MASK 0xFF000000u
+#define PC_GFX_TAG_OBJECT_BASE 0x4F000000u
 #define PC_GFX_TAG_NARROW 0x4E415257u
 #define PC_GFX_TAG_WIDE 0x57494431u
 

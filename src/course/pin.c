@@ -882,6 +882,7 @@ void DrawPin(CameraMatrices *matrices UNUSED, CameraView *view, s32 cameraIndex)
         gDPSetTextureFilter(g_DisplayListHead++, G_TF_BILERP);
         gDPPipeSync(g_DisplayListHead++);
         gDPSetRenderMode(g_DisplayListHead++, G_RM_AA_ZB_OPA_SURF, G_RM_AA_ZB_OPA_SURF2);
+        TweenObject(g_DisplayListHead, TWEEN_OBJECT_PIN + cameraIndex);
         gSPMatrix(
             g_DisplayListHead++,
             PhysicalAddress(&f_FlagMatrices[g_DrawBufferIndex]),
@@ -890,6 +891,7 @@ void DrawPin(CameraMatrices *matrices UNUSED, CameraView *view, s32 cameraIndex)
         DrawHoleFlag(TRUE);
         gDPPipeSync(g_DisplayListHead++);
         gSPPopMatrix(g_DisplayListHead++, G_MTX_MODELVIEW);
+        TweenObjectEnd(g_DisplayListHead);
     }
 
     gDPPipeSync(g_DisplayListHead++);

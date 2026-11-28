@@ -921,6 +921,39 @@ typedef s32 BallSprite;
 // place of a ball that has a marker player; the ball's afterimages; the
 // hole's route points while GAME_FLAG_SHOW_ROUTE_POINTS is set; and the
 // "PIKA" models while the current ball is nearer than PIKA_BALL_DEPTH.
+#ifdef TARGET_PC
+// Where each ball and its shadow were last drawn on the screen, for the
+// frames drawn between two of the game's to move them smoothly; past
+// BALL_MOVE_CUT pixels the ball or the view jumped
+typedef struct PcLastPoint {
+    s32 x;
+    s32 y;
+    Boolean isSet;
+} PcLastPoint;
+s32 g_PcGolfBallView;
+static PcLastPoint f_PcLastBallPoints[CAMERA_COUNT][GOLF_BALL_COUNT];
+static PcLastPoint f_PcLastShadowPoints[CAMERA_COUNT][GOLF_BALL_COUNT];
+#    define BALL_MOVE_CUT 64
+
+// Tags the rectangles that follow with how far point moved since last
+static void NoteBallPointMove(Gfx **gfx, PcLastPoint *last, ScreenPoint *point) {
+    s32 xMove = point->x - last->x;
+    s32 yMove = point->y - last->y;
+
+    if (!last->isSet || xMove > BALL_MOVE_CUT || xMove < -BALL_MOVE_CUT ||
+        yMove > BALL_MOVE_CUT || yMove < -BALL_MOVE_CUT) {
+        xMove = 0;
+        yMove = 0;
+    }
+
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_X, xMove * 4));
+    gDPNoOpTag((*gfx)++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_Y, yMove * 4));
+    last->x = point->x;
+    last->y = point->y;
+    last->isSet = TRUE;
+}
+#endif
+
 void DrawGolfBalls(CameraMatrices *matrices UNUSED) {
     Gfx *gfx = g_DisplayListHead;
     ScreenPoint ballPoint;
@@ -1129,6 +1162,9 @@ void DrawGolfBalls(CameraMatrices *matrices UNUSED) {
                 ball->position[AXIS_Z],
                 &shadowPoint
             );
+#ifdef TARGET_PC
+            NoteBallPointMove(&gfx, &f_PcLastBallPoints[g_PcGolfBallView][i], &ballPoint);
+#endif
             if (ball->markerPlayerIndex == BALL_NO_MARKER) {
                 if (ballDepth < BALL_NEAREST_DEPTH && exposure >= BALL_HALF_SUNK) {
                     gDPPipeSync(gfx++);
@@ -1416,6 +1452,9 @@ void DrawGolfBalls(CameraMatrices *matrices UNUSED) {
                     gDPPipeSync(gfx++);
                     gDPSetPrimColor(gfx++, 0, 0, 0, 0, 0, shade);
                     if (spriteKind < BALL_SPRITE_DOT_SHADOWED) {
+#ifdef TARGET_PC
+                        NoteBallPointMove(&gfx, &f_PcLastShadowPoints[g_PcGolfBallView][i], &shadowPoint);
+#endif
                         gDPPipeSync(gfx++);
                         gDPSetRenderMode(gfx++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
                         gDPPipeSync(gfx++);
@@ -1491,6 +1530,9 @@ void DrawGolfBalls(CameraMatrices *matrices UNUSED) {
         }
     }
 
+#ifdef TARGET_PC
+    gDPNoOpTag(gfx++, PC_GFX_TAG_TWEEN_MOVE(PC_TWEEN_MOVE_NONE, 0));
+#endif
     gDPPipeSync(gfx++);
     gDPSetRenderMode(gfx++, G_RM_ZB_CLD_SURF, G_RM_ZB_CLD_SURF2);
     gDPSetCombineLERP(
