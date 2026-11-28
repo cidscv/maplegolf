@@ -3774,22 +3774,22 @@ void DrawFadeAnimation(Gfx **displayListHead) {
 
 #ifdef TARGET_PC
                     {
-                        // Each half takes its side's margin with it: drawn
-                        // shift to the right, where no coordinate is
+                        // Each half takes its side's margin with it, and
+                        // the border within, out to the screen's edge:
+                        // drawn shift to the right, where no coordinate is
                         // negative, and moved back, into the margins
                         s32 top = i * BACKDROP_STRIP_STEP + BACKDROP_BORDER;
                         s32 shift = WideScreenMargin() + BACKDROP_BORDER;
 
                         framesLeft = f_HudAnimationFramesLeft;
-                        s32 leftTexel =
-                            (SCREEN_WIDTH / 2) + BACKDROP_BORDER - framesLeft - WideScreenMargin();
+                        s32 leftTexel = (SCREEN_WIDTH / 2) - framesLeft - WideScreenMargin();
 
-                        LoadCapturedScreen(gfx, BACKDROP_BORDER, top, BACKDROP_RIGHT, top + height - 1);
+                        LoadCapturedScreen(gfx, 0, top, SCREEN_WIDTH - 1, top + height - 1);
                         gDPPipeSync(gfx++);
                         gDPNoOpTag(gfx++, PC_GFX_TAG_SPRITE_SHIFT(-shift));
                         gSPTextureRectangle(
                             gfx++,
-                            QuarterPixels(BACKDROP_BORDER - WideScreenMargin() + shift),
+                            QuarterPixels(-WideScreenMargin() + shift),
                             QuarterPixels(top),
                             QuarterPixels(framesLeft + shift),
                             QuarterPixels(top + height),
@@ -3803,7 +3803,7 @@ void DrawFadeAnimation(Gfx **displayListHead) {
                             gfx++,
                             QuarterPixels(SCREEN_WIDTH - framesLeft + shift),
                             QuarterPixels(top),
-                            QuarterPixels(BACKDROP_RIGHT + 1 + WideScreenMargin() + shift),
+                            QuarterPixels(SCREEN_WIDTH + WideScreenMargin() + shift),
                             QuarterPixels(top + height),
                             G_TX_RENDERTILE,
                             TexelCoordinate(SCREEN_WIDTH / 2),

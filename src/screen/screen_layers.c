@@ -642,6 +642,10 @@ void DrawWipe(Gfx **displayListHead) {
             G_TX_NOLOD
         );
         gDPPipeSync(gfx++);
+#ifdef TARGET_PC
+        // On a wide screen, the shape's black edge reaches into the margins
+        gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_INTO_MARGINS);
+#endif
         gSPScisTextureRectangle(
             gfx++,
             QuarterPixels(WIPE_SQUARE_LEFT),
@@ -654,6 +658,9 @@ void DrawWipe(Gfx **displayListHead) {
             WIPE_SHAPE_TEXELS * TEXEL_STEP_ONE / (f32)shapeSize,
             WIPE_SHAPE_TEXELS * TEXEL_STEP_ONE / (f32)shapeSize
         );
+#ifdef TARGET_PC
+        gDPNoOpTag(gfx++, PC_GFX_TAG_REPEAT_END);
+#endif
         gDPPipeSync(gfx++);
     }
 

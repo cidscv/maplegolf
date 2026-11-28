@@ -1953,7 +1953,8 @@ static bool ReadsScreenTarget(int tileIndex) {
 // from beyond them doesn't show in the margins. Between the game's
 // PC_GFX_TAG_REPEAT_* tags, one that spans the image with a texture that
 // repeats across, as the distant scenery's strips do, instead reaches as
-// far again to each side, its texture repeating on into the margins.
+// far again to each side, its texture repeating on into the margins; or
+// with one that clamps, as the wipe's shape does, its edge stretching on.
 // Coordinates are the texture's at the left edge, which the rectangle's
 // columns step through by step: S's, or T's for a flipped one.
 static void FitTextureRectangleToScreen(
@@ -1979,7 +1980,7 @@ static void FitTextureRectangleToScreen(
     }
 
     if (!isFlipped && SpansImage(rectangle) &&
-        ((f_RepeatsIntoMargins && tile->s.maskBits != 0 && !tile->s.isClamped) ||
+        ((f_RepeatsIntoMargins && (tile->s.isClamped || tile->s.maskBits != 0)) ||
             ReadsScreenTarget(tileIndex))) {
         left = -width;
         rectangle->right = 2.0f * width;
