@@ -11,17 +11,18 @@ Playing
 
 Unzip the folder anywhere, and start mariogolf64.exe. The first time, it
 asks for your ROM and keeps a copy, so it won't ask again. Or put the ROM
-beside mariogolf64.exe, named baserom.us.z64.
+beside mariogolf64.exe, named baserom.us.z64. Then choose Single player
+on the main menu.
 
 Your game needs Vulkan, which the drivers of every graphics card from the
 last several years bring. If the game won't start, update your graphics
 driver.
 
-F1, or Back and Start together on a controller, opens the settings:
-the resolution, the screen's shape, the frame rate, the controls and the
-sound. F11, or Alt and Enter, switches to full screen and back. The
-keyboard plays too: X is A, C is B, Z is Z, Enter is Start, and the
-settings show the rest.
+F1, or Back and Start together on a controller, opens the settings: the
+resolution, the screen's shape, the frame rate, the controls and the
+sound, and quits the game or goes back to the main menu. F11, or Alt and
+Enter, switches to full screen and back. The keyboard plays too: X is A,
+C is B, Z is Z, Enter is Start, and the settings show the rest.
 
 Your settings, save and log are in %APPDATA%\mariogolf64\mariogolf64.
 To go there, type that into the address bar of a File Explorer window.

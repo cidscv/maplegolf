@@ -230,3 +230,65 @@ bool HasRunReachedLimit(const Options *options, long frames, long gameFrames) {
         (options->frameLimit != 0 && frames >= options->frameLimit) ||
         (options->gameFrameLimit != 0 && gameFrames >= options->gameFrameLimit);
 }
+
+// The options that play a game at once, with how many words follow each
+typedef struct DroppedOption {
+    const char *name;
+    int valueCount;
+} DroppedOption;
+
+static const DroppedOption f_DroppedOptions[] = {
+    {"--host", 1},
+    {"--host-room", 0},
+    {"--players", 1},
+    {"--input-delay", 1},
+    {"--join", 1},
+    {"--join-room", 1},
+    {"--test-desync", 1},
+    {"--input-script", 1},
+    {"--record", 1},
+    {"--state-log", 1},
+    {"--frames", 1},
+    {"--game-frames", 1},
+    {"--screenshot", 1},
+    {"--render-screenshot", 1},
+    {"--screenshot-tween", 1},
+    {"--headless", 0},
+    {"--version", 0},
+};
+
+char **MakeRestartArguments(int argc, char **argv) {
+    char **arguments;
+    int count = 0;
+    int i;
+
+    if (argc < 1) {
+        return NULL;
+    }
+
+    arguments = SDL_malloc(sizeof(arguments[0]) * (size_t)(argc + 1));
+    if (arguments == NULL) {
+        return NULL;
+    }
+
+    arguments[count++] = argv[0];
+    for (i = 1; i < argc; i++) {
+        size_t j;
+        bool isDropped = false;
+
+        for (j = 0; j < SDL_arraysize(f_DroppedOptions); j++) {
+            if (SDL_strcmp(argv[i], f_DroppedOptions[j].name) == 0) {
+                i += f_DroppedOptions[j].valueCount;
+                isDropped = true;
+                break;
+            }
+        }
+
+        if (!isDropped) {
+            arguments[count++] = argv[i];
+        }
+    }
+
+    arguments[count] = NULL;
+    return arguments;
+}

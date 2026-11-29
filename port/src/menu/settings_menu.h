@@ -72,13 +72,27 @@ bool IsSettingsMenuOpen(void);
 // Gives the menu an event while it's open
 void HandleSettingsMenuEvent(const SDL_Event *event);
 
-// Lays the menu out and draws it over the window's image, while it's open
+// Lays the menus out and draws them over the window's image, while the
+// settings menu or the main menu is open
 void DrawSettingsMenu(
     SDL_GPUCommandBuffer *commands,
     SDL_GPUTexture *swapchain,
     uint32_t width,
     uint32_t height
 );
+
+// What the player asked of the program from the menu, as it closed
+typedef enum SettingsMenuRequest {
+    SETTINGS_MENU_REQUEST_NONE,
+    SETTINGS_MENU_REQUEST_MAIN_MENU, // To quit the game, back to the main menu
+    SETTINGS_MENU_REQUEST_QUIT,
+} SettingsMenuRequest;
+
+// Shows buttons to quit the game, which the menu has once the game runs
+void SetSettingsMenuQuitButtons(bool isShown);
+
+// What the player asked for since the last call, once
+SettingsMenuRequest TakeSettingsMenuRequest(void);
 
 // Copies the settings into settings and returns true if the player changed
 // any since the last call, or else returns false

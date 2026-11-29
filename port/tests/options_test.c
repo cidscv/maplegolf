@@ -210,6 +210,30 @@ static void TestEitherLimitEndsRun(void) {
     EXPECT(HasRunReachedLimit(&f_BothLimits, 10, 100));
 }
 
+// Starting again keeps the program, its settings and its ROM, and drops
+// what plays a game at once, with each option's value
+static void TestRestartDropsWhatPlaysAtOnce(void) {
+    char *argv[] = {"./mariogolf64", "--config", "my.ini", "--host-room", "--players", "3",
+        "--relay", "relay.example.com", "--input-script", "a.txt", "--frames", "60",
+        "--fullscreen", "--join-room", "BCDFG", "--headless", "rom.z64"};
+    const char *expected[] = {"./mariogolf64", "--config", "my.ini", "--relay",
+        "relay.example.com", "--fullscreen", "rom.z64", NULL};
+    char **arguments = MakeRestartArguments((int)SDL_arraysize(argv), argv);
+    size_t i;
+
+    EXPECT(arguments != NULL);
+    if (arguments == NULL) {
+        return;
+    }
+
+    for (i = 0; i < SDL_arraysize(expected); i++) {
+        EXPECT((arguments[i] == NULL && expected[i] == NULL) ||
+            (arguments[i] != NULL && expected[i] != NULL && SDL_strcmp(arguments[i], expected[i]) == 0));
+    }
+
+    SDL_free(arguments);
+}
+
 int main(void) {
     TestNoOptionsLeavesAllUnset();
     TestPathsGoToTheirFields();
@@ -223,5 +247,6 @@ int main(void) {
     TestUnlimitedRunEndsAnywhere();
     TestLimitedRunEndsAtItsLimit();
     TestEitherLimitEndsRun();
+    TestRestartDropsWhatPlaysAtOnce();
     return ReportTestResults("options_test");
 }

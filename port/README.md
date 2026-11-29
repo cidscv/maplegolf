@@ -127,6 +127,14 @@ adb shell rm /data/local/tmp/baserom.us.z64
 mariogolf64 [OPTIONS] [ROM]
 ```
 
+The program opens on its main menu, before the game starts: Single player
+starts the game, Settings opens the settings menu, and Quit quits.
+Multiplayer, online play's lobby, is to come. Once the game runs, the
+settings menu (F1, or Back and Start together) can quit the game, or quit
+to the main menu, which starts the program again. The main menu doesn't
+show when the command line says what to play: online, from an input
+script, headless, or for a set count of frames or a screenshot.
+
 If you don't name a ROM, the program plays the one that the `rom` setting
 names. Without one, it looks for `baserom.us.z64` beside itself, then in
 the current folder, and then in your data folder. If it

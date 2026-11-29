@@ -2,9 +2,14 @@
 
 #include "settings_menu.h"
 
+#include "main_menu.h"
+#include "menu_internal.h"
+
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlgpu3.h"
+// For SetFocusID, which puts the cursor on a tab
+#include "imgui_internal.h"
 
 namespace {
 
@@ -21,6 +26,9 @@ struct Menu {
     bool isReady;
     bool isOpen;
     bool hasChanges;
+    bool hasQuitButtons; // Once the game runs
+    bool isFocusDue; // To put the controller's cursor on the first tab
+    SettingsMenuRequest request;
     MenuSettings settings;
     MenuBindings defaultBindings;
     // The control that the next key, button or push binds, or -1
@@ -498,12 +506,31 @@ void LayOutMenu(uint32_t width, uint32_t height) {
         ImVec2(0.5f, 0.5f)
     );
     ImGui::SetNextWindowSize(size, ImGuiCond_Always);
+    if (f_Menu.isFocusDue) {
+        ImGui::SetNextWindowFocus();
+    }
+
     if (ImGui::Begin("Settings", nullptr, flags)) {
         const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetStyle().ItemSpacing.y;
 
         if (ImGui::BeginChild("pages", ImVec2(0.0f, -footer))) {
             if (ImGui::BeginTabBar("tabs")) {
-                if (ImGui::BeginTabItem("Video")) {
+                // The menu opens on the first tab, with the cursor on it,
+                // shown, so that a controller or the keys choose at once;
+                // the mouse hides it, as ImGui does
+                const bool isVideoShown = ImGui::BeginTabItem(
+                    "Video",
+                    nullptr,
+                    f_Menu.isFocusDue ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None
+                );
+
+                if (f_Menu.isFocusDue) {
+                    ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow());
+                    ImGui::SetNavCursorVisible(true);
+                    f_Menu.isFocusDue = false;
+                }
+
+                if (isVideoShown) {
                     LayOutVideo(&f_Menu.settings);
                     ImGui::EndTabItem();
                 }
@@ -529,7 +556,22 @@ void LayOutMenu(uint32_t width, uint32_t height) {
 
         ImGui::EndChild();
         ImGui::Separator();
-        ImGui::TextDisabled("Saved when the menu closes");
+        if (f_Menu.hasQuitButtons) {
+            if (ImGui::Button("Quit to main menu")) {
+                f_Menu.request = SETTINGS_MENU_REQUEST_MAIN_MENU;
+                CloseSettingsMenu();
+            }
+
+            ImGui::SameLine();
+            if (ImGui::Button("Quit")) {
+                f_Menu.request = SETTINGS_MENU_REQUEST_QUIT;
+                CloseSettingsMenu();
+            }
+        }
+        else {
+            ImGui::TextDisabled("Saved when the menu closes");
+        }
+
         ImGui::SameLine();
         {
             const float button =
@@ -549,6 +591,10 @@ void LayOutMenu(uint32_t width, uint32_t height) {
 }
 
 } // namespace
+
+bool AreMenusReady() {
+    return f_Menu.isReady;
+}
 
 bool InitSettingsMenu(SDL_Window *window, SDL_GPUDevice *device) {
     ImGui_ImplSDLGPU3_InitInfo info;
@@ -608,6 +654,7 @@ void OpenSettingsMenu(const MenuSettings *current) {
     f_Menu.capturedControl = -1;
     f_Menu.settings = *current;
     f_Menu.hasChanges = false;
+    f_Menu.isFocusDue = true;
     f_Menu.isOpen = true;
 }
 
@@ -656,7 +703,7 @@ void DrawSettingsMenu(
     SDL_GPURenderPass *pass;
     ImDrawData *drawData;
 
-    if (!f_Menu.isOpen || commands == nullptr || swapchain == nullptr) {
+    if ((!f_Menu.isOpen && !IsMainMenuOpen()) || commands == nullptr || swapchain == nullptr) {
         return;
     }
 
@@ -664,7 +711,13 @@ void DrawSettingsMenu(
     ImGui_ImplSDLGPU3_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     ImGui::NewFrame();
-    LayOutMenu(width, height);
+    if (IsMainMenuOpen()) {
+        LayOutMainMenu(width, height, f_Menu.isOpen);
+    }
+
+    if (f_Menu.isOpen) {
+        LayOutMenu(width, height);
+    }
     ImGui::Render();
     drawData = ImGui::GetDrawData();
     if (drawData->DisplaySize.x <= 0.0f || drawData->DisplaySize.y <= 0.0f) {
@@ -685,6 +738,17 @@ void DrawSettingsMenu(
 
     ImGui_ImplSDLGPU3_RenderDrawData(drawData, commands, pass);
     SDL_EndGPURenderPass(pass);
+}
+
+void SetSettingsMenuQuitButtons(bool isShown) {
+    f_Menu.hasQuitButtons = isShown;
+}
+
+SettingsMenuRequest TakeSettingsMenuRequest(void) {
+    const SettingsMenuRequest request = f_Menu.request;
+
+    f_Menu.request = SETTINGS_MENU_REQUEST_NONE;
+    return request;
 }
 
 bool TakeSettingsMenuChanges(MenuSettings *settings) {

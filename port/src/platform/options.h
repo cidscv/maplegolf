@@ -59,6 +59,11 @@ bool ParseOptions(int argc, char **argv, Options *options);
 // reached a limit that the options set. Without a limit, any stop ends the
 // run as it should; with one, a stop before it, as when the player closes
 // the window or the host ends the program, leaves the run unfinished.
+// The command line to start the program again with, back to its main menu:
+// argv but for the options that play a game at once, online, from a script,
+// or for a test. NULL-ended, in one block, for SDL_free; NULL if it can't.
+char **MakeRestartArguments(int argc, char **argv);
+
 bool HasRunReachedLimit(const Options *options, long frames, long gameFrames);
 
 #endif

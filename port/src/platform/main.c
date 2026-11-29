@@ -32,8 +32,13 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <ultra64.h>
+
+#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID)
+#include <unistd.h>
+#endif
 
 #include "audio_output.h"
 #include "config.h"
@@ -42,6 +47,7 @@
 #include "input_recorder.h"
 #include "input_script.h"
 #include "lockstep.h"
+#include "main_menu.h"
 #include "log_file.h"
 #include "netplay.h"
 #include "options.h"
@@ -86,6 +92,8 @@
 static SDL_Window *f_Window;
 static SDL_GPUDevice *f_Device;
 static bool f_IsQuitting;
+// To start the program again once it quits, back to the main menu
+static bool f_IsRestarting;
 static const void *f_ShownFramebuffer; // What the last retrace showed
 // The frames that the renderer draws between two of the game's, and how
 // many it shows a second
@@ -856,6 +864,12 @@ static void HandleEvent(const SDL_Event *event) {
             return;
         }
     }
+    else if (IsMainMenuOpen()) {
+        HandleMainMenuEvent(event);
+        if (IsPlayerInput(event->type)) {
+            return;
+        }
+    }
 
     switch (event->type) {
         case SDL_EVENT_QUIT:
@@ -1076,8 +1090,130 @@ static void RunSettingsMenu(void) {
         SDL_Log("Can't save the settings to %s", f_ConfigPath);
     }
 
+    switch (TakeSettingsMenuRequest()) {
+        case SETTINGS_MENU_REQUEST_MAIN_MENU:
+            SDL_Log("Quitting to the main menu");
+            f_IsRestarting = true;
+            f_IsQuitting = true;
+            break;
+        case SETTINGS_MENU_REQUEST_QUIT:
+            f_IsQuitting = true;
+            break;
+        case SETTINGS_MENU_REQUEST_NONE:
+            break;
+    }
+
     HoldBackHeldInputs();
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
+}
+
+// Shows the main menu, before the game starts, until the player chooses to
+// play or to quit; false to quit. Without ImGui, there's no menu, and the
+// game starts.
+static bool RunMainMenu(void) {
+    char version[96];
+    bool hasChanged = false;
+
+    (void)SDL_snprintf(version, sizeof(version), "Version %s (%s)", g_PortVersion, g_PortRevision);
+    OpenMainMenu(version);
+    while (!f_IsQuitting && IsMainMenuOpen()) {
+        const Uint64 start = SDL_GetTicksNS();
+        const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
+        MenuSettings settings;
+        SDL_Event event;
+        Uint64 spent;
+
+        while (SDL_PollEvent(&event)) {
+            HandleEvent(&event);
+        }
+
+        PresentShownFrame();
+        if (TakeSettingsMenuChanges(&settings)) {
+            ApplyMenuSettings(&settings);
+            hasChanged = true;
+        }
+
+        switch (TakeMainMenuChoice()) {
+            case MAIN_MENU_CHOICE_SINGLE_PLAYER:
+                SDL_Log("Playing alone, from the main menu");
+                CloseMainMenu();
+                break;
+            case MAIN_MENU_CHOICE_SETTINGS:
+                OpenMenu();
+                break;
+            case MAIN_MENU_CHOICE_QUIT:
+                f_IsQuitting = true;
+                break;
+            case MAIN_MENU_CHOICE_MULTIPLAYER:
+            case MAIN_MENU_CHOICE_NONE:
+                break;
+        }
+
+        spent = SDL_GetTicksNS() - start;
+        if (spent < period) {
+            SDL_DelayPrecise(period - spent);
+        }
+    }
+
+    CloseMainMenu();
+    CloseSettingsMenu();
+    (void)TakeSettingsMenuRequest();
+    if (hasChanged && f_ConfigPath != NULL && !StoreConfigFile(f_ConfigPath, &f_Config)) {
+        SDL_Log("Can't save the settings to %s", f_ConfigPath);
+    }
+
+    // The press that chose doesn't reach the game
+    HoldBackHeldInputs();
+    return !f_IsQuitting;
+}
+
+// Starts the program again, as it was started but for what plays a game
+// at once, which brings back the main menu. On Unix, the program becomes
+// the new one in place, so that what started it, such as a terminal or a
+// debugger, sees one program until the player quits; elsewhere, it starts
+// the new one, and ends.
+static void RestartProgram(int argc, char **argv) {
+    char **arguments = MakeRestartArguments(argc, argv);
+
+    if (arguments == NULL) {
+        return;
+    }
+
+    SDL_Log("Starting the program again");
+    // The log file closes first, for the new program to take it
+    StopLogFile();
+#if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID)
+    (void)fflush(NULL);
+#if defined(SDL_PLATFORM_LINUX)
+    // The program's own file, wherever it was started from
+    execv("/proc/self/exe", arguments);
+#endif
+    execvp(arguments[0], arguments);
+    // ultratypes.h takes errno's name for libultra's, so the reason is lost
+    SDL_Log("Can't start the program again");
+#else
+    {
+        SDL_Process *process = SDL_CreateProcess((const char *const *)arguments, false);
+
+        if (process == NULL) {
+            SDL_Log("Can't start the program again: %s", SDL_GetError());
+        }
+        else {
+            SDL_DestroyProcess(process);
+        }
+    }
+#endif
+
+    SDL_free(arguments);
+}
+
+// Whether to show the main menu: not when the command line says what to
+// play, online, from a script, or for a test
+static bool IsMainMenuWanted(const Options *options) {
+    return !options->isHeadless && options->inputScriptPath == NULL && options->frameLimit == 0 &&
+        options->gameFrameLimit == 0 && !options->isHosting && options->joinAddress == NULL &&
+        options->roomCode == NULL && options->screenshotPath == NULL &&
+        options->renderedScreenshotPath == NULL;
 }
 
 // Shows frames at the chosen rate until the time end, the next retrace's,
@@ -1586,6 +1722,8 @@ static bool ShutDown(
 ) {
     bool isOutputWhole = true;
 
+    // Each step is logged, so that a report shows where a shutdown stuck
+    SDL_Log("Shutting down: stopping the game");
     RememberWindow();
     SDL_free(f_ConfigPath);
     f_ConfigPath = NULL;
@@ -1594,6 +1732,7 @@ static bool ShutDown(
         _Exit(EXIT_FAILURE);
     }
 
+    SDL_Log("Shutting down: closing online play and the logs");
     osPcSetGameFrameHook(NULL);
     StopStateLog();
     ShareControllers(0, 0, NULL);
@@ -1604,6 +1743,7 @@ static bool ShutDown(
         isOutputWhole = false;
     }
 
+    SDL_Log("Shutting down: closing the sound");
     CloseAudioOutput();
     if (screenshotPath != NULL && !SaveScreenImage(f_ShownFramebuffer, screenshotPath)) {
         isOutputWhole = false;
@@ -1614,6 +1754,7 @@ static bool ShutDown(
         isOutputWhole = false;
     }
 
+    SDL_Log("Shutting down: closing the renderer");
     ShutdownRdp();
     ShutdownGpuBackend();
     if (f_Window != NULL) {
@@ -1624,8 +1765,10 @@ static bool ShutDown(
 
     SDL_DestroyGPUDevice(f_Device);
 
+    SDL_Log("Shutting down: closing the controllers and the window");
     ShutdownControllers();
     SDL_DestroyWindow(f_Window);
+    SDL_Log("Shutting down: quitting SDL");
     SDL_Quit();
     return isOutputWhole;
 }
@@ -1813,6 +1956,14 @@ int main(int argc, char *argv[]) {
     RecordFirstPort(f_Recorder);
     f_TestDesyncFrame = options.testDesyncFrame;
     osPcSetGameFrameHook(HandleGameFrameEnd);
+    if (IsMainMenuWanted(&options) && !RunMainMenu()) {
+        (void)ShutDown(NULL, NULL, -1);
+        FreeInputScript(script);
+        SDL_free(rom);
+        return EXIT_SUCCESS;
+    }
+
+    SetSettingsMenuQuitButtons(true);
     if (!StartOnlinePlay(&options, rom, romSize)) {
         (void)CloseInputRecorder(f_Recorder);
         StopStateLog();
@@ -1835,6 +1986,14 @@ int main(int argc, char *argv[]) {
             frames,
             gameFrames
         );
+    }
+
+    if (f_IsRestarting) {
+        (void)ShutDown(NULL, NULL, -1);
+        RestartProgram(argc, argv);
+        FreeInputScript(script);
+        SDL_free(rom);
+        return EXIT_SUCCESS;
     }
 
     if (!ShutDown(options.screenshotPath, options.renderedScreenshotPath, options.screenshotTween) ||
