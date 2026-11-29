@@ -71,6 +71,15 @@ cmake --build --preset windows-mingw --target mg64_windows_zip
 
 The zip is `build/pc/windows-mingw/mariogolf64-windows.zip`.
 
+To publish it, push a tag that starts with `v`. The Release workflow then
+builds the zip and attaches it to a GitHub release of that name. A tag
+with a hyphen, such as `v0.2.0-test1`, makes a prerelease:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
 ### Build for Android
 
 The `android-arm64` preset builds the app for 64-bit Arm devices with
