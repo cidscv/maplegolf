@@ -13,6 +13,10 @@
 #define WAIT_SLICE_MS 50
 // How long a disconnection may take to be heard
 #define DISCONNECT_TIMEOUT_MS 1000
+// The checks of the games' states that the host keeps open at once, and
+// those that the game's thread may note before the platform's sends them
+#define CHECK_SLOTS 16
+#define PENDING_CHECK_MAX 8
 
 typedef struct RingFrame {
     long frame; // The frame that the slot now holds, or -1
@@ -34,6 +38,27 @@ static long f_NextLocalFrame; // The local player's next frame to send
 // The game's thread reads the ring while the platform's fills it
 static SDL_Mutex *f_Lock;
 static RingFrame f_Ring[RING_FRAMES];
+
+typedef struct StateCheck {
+    long frame; // -1 for none
+    uint8_t received;
+    uint8_t count;
+    uint64_t hashes[NET_PLAYER_MAX][NET_STATE_HASH_MAX];
+} StateCheck;
+
+static uint32_t f_RomChecksum;
+static uint32_t f_BuildChecksum;
+static uint8_t *f_Save; // NET_SAVE_SIZE_MAX bytes
+static uint32_t f_SaveSize;
+// The host's checks, the platform's thread's alone
+static StateCheck f_Checks[CHECK_SLOTS];
+// The local player's checks that the game's thread noted, under f_Lock
+static StateCheck f_PendingChecks[PENDING_CHECK_MAX];
+static int f_PendingCheckCount;
+static bool f_HasDesynced;
+static long f_DesyncFrame;
+static int f_DesyncPlayer;
+static uint16_t f_DesyncDifferences;
 
 // --- The ring of controllers ---
 
@@ -107,10 +132,16 @@ bool GetNetplayPad(long frame, int playerIndex, NetPad *pad) {
 // --- Messages ---
 
 static void Send(ENetPeer *peer, const NetMessage *message) {
-    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    // Big enough for a save; only the platform's thread sends
+    static uint8_t bytes[NET_SAVE_MESSAGE_SIZE_MAX];
     const size_t length = EncodeNetMessage(message, bytes);
-    ENetPacket *packet = enet_packet_create(bytes, length, ENET_PACKET_FLAG_RELIABLE);
+    ENetPacket *packet;
 
+    if (length == 0) {
+        return;
+    }
+
+    packet = enet_packet_create(bytes, length, ENET_PACKET_FLAG_RELIABLE);
     if (packet != NULL && enet_peer_send(peer, 0, packet) != 0) {
         enet_packet_destroy(packet);
     }
@@ -139,8 +170,8 @@ static int FindPeerPlayer(const ENetPeer *peer) {
     return -1;
 }
 
-// The host passes a player's controller on to every other guest
-static void ForwardInput(const NetMessage *message, int fromPlayer) {
+// The host passes a player's message on to every guest but theirs
+static void ForwardToGuests(const NetMessage *message, int fromPlayer) {
     int i;
 
     for (i = 1; i < f_PlayerCount; i++) {
@@ -157,7 +188,7 @@ static void SendLocalInput(long frame, const NetPad *pad) {
     message.as.input.frame = (uint32_t)frame;
     message.as.input.pad = *pad;
     if (f_IsHost) {
-        ForwardInput(&message, f_PlayerIndex);
+        ForwardToGuests(&message, f_PlayerIndex);
     }
     else if (f_Peers[0] != NULL) {
         Send(f_Peers[0], &message);
@@ -183,8 +214,135 @@ static void HandleInput(const NetMessage *message, int fromPlayer) {
 
     StorePad((long)message->as.input.frame, playerIndex, &message->as.input.pad);
     if (f_IsHost) {
-        ForwardInput(message, fromPlayer);
+        ForwardToGuests(message, fromPlayer);
     }
+}
+
+// --- Checks of the games' states ---
+
+static void NoteDesync(long frame, int playerIndex, uint16_t differences) {
+    if (!f_HasDesynced) {
+        f_HasDesynced = true;
+        f_DesyncFrame = frame;
+        f_DesyncPlayer = playerIndex;
+        f_DesyncDifferences = differences;
+        SDL_Log(
+            "Online: player %d's game went its own way by frame %ld",
+            playerIndex + 1,
+            frame
+        );
+    }
+}
+
+// Once every player's hashes for a frame have come, the host compares each
+// with its own, and tells everyone if any differ
+static void CompareStates(const StateCheck *check) {
+    int playerIndex;
+
+    for (playerIndex = 1; playerIndex < f_PlayerCount; playerIndex++) {
+        uint16_t differences = 0;
+        int i;
+
+        for (i = 0; i < check->count; i++) {
+            if (check->hashes[playerIndex][i] != check->hashes[0][i]) {
+                differences |= (uint16_t)(1u << i);
+            }
+        }
+
+        if (differences != 0) {
+            NetMessage message = {.type = NET_MESSAGE_DESYNC};
+
+            message.as.desync.frame = (uint32_t)check->frame;
+            message.as.desync.playerIndex = (uint8_t)playerIndex;
+            message.as.desync.differences = differences;
+            ForwardToGuests(&message, 0);
+            NoteDesync(check->frame, playerIndex, differences);
+            return;
+        }
+    }
+}
+
+static void RecordState(long frame, int playerIndex, const uint64_t *hashes, int count) {
+    StateCheck *check = &f_Checks[(frame / NETPLAY_CHECK_FRAMES) % CHECK_SLOTS];
+    const uint8_t everyone = (uint8_t)((1u << f_PlayerCount) - 1);
+
+    if (check->frame != frame) {
+        check->frame = frame;
+        check->received = 0;
+        check->count = (uint8_t)count;
+    }
+
+    // Hashes of another shape come from another build, which the hello
+    // should have stopped
+    if (count != check->count || (check->received & (1u << playerIndex))) {
+        return;
+    }
+
+    SDL_memcpy(check->hashes[playerIndex], hashes, (size_t)count * sizeof(hashes[0]));
+    check->received |= (uint8_t)(1u << playerIndex);
+    if (check->received == everyone) {
+        CompareStates(check);
+    }
+}
+
+void NoteNetplayState(long frame, const uint64_t *hashes, int count) {
+    StateCheck *check;
+
+    if (!f_IsActive || frame % NETPLAY_CHECK_FRAMES != 0 || count < 1 ||
+        count > NET_STATE_HASH_MAX) {
+        return;
+    }
+
+    SDL_LockMutex(f_Lock);
+    if (f_PendingCheckCount < PENDING_CHECK_MAX) {
+        check = &f_PendingChecks[f_PendingCheckCount++];
+        check->frame = frame;
+        check->count = (uint8_t)count;
+        SDL_memcpy(check->hashes[0], hashes, (size_t)count * sizeof(hashes[0]));
+    }
+
+    SDL_UnlockMutex(f_Lock);
+}
+
+// Sends the local player's checks, or for the host, records them
+static void SendPendingChecks(void) {
+    StateCheck checks[PENDING_CHECK_MAX];
+    int count;
+    int i;
+
+    SDL_LockMutex(f_Lock);
+    count = f_PendingCheckCount;
+    SDL_memcpy(checks, f_PendingChecks, (size_t)count * sizeof(checks[0]));
+    f_PendingCheckCount = 0;
+    SDL_UnlockMutex(f_Lock);
+    for (i = 0; i < count; i++) {
+        if (f_IsHost) {
+            RecordState(checks[i].frame, f_PlayerIndex, checks[i].hashes[0], checks[i].count);
+        }
+        else if (f_Peers[0] != NULL) {
+            NetMessage message = {.type = NET_MESSAGE_STATE};
+
+            message.as.state.playerIndex = (uint8_t)f_PlayerIndex;
+            message.as.state.frame = (uint32_t)checks[i].frame;
+            message.as.state.count = checks[i].count;
+            SDL_memcpy(
+                message.as.state.hashes,
+                checks[i].hashes[0],
+                (size_t)checks[i].count * sizeof(checks[i].hashes[0][0])
+            );
+            Send(f_Peers[0], &message);
+        }
+    }
+}
+
+bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences) {
+    if (f_HasDesynced) {
+        *frame = f_DesyncFrame;
+        *playerIndex = f_DesyncPlayer;
+        *differences = f_DesyncDifferences;
+    }
+
+    return f_HasDesynced;
 }
 
 // Handles what came while the session plays
@@ -197,9 +355,26 @@ static void HandleSessionEvent(const ENetEvent *event) {
             Refuse(event->peer, NET_REFUSAL_FULL);
             break;
         case ENET_EVENT_TYPE_RECEIVE:
-            if (fromPlayer >= 0 && Receive(event->packet, &message) &&
-                message.type == NET_MESSAGE_INPUT) {
-                HandleInput(&message, fromPlayer);
+            if (fromPlayer >= 0 && Receive(event->packet, &message)) {
+                if (message.type == NET_MESSAGE_INPUT) {
+                    HandleInput(&message, fromPlayer);
+                }
+                else if (message.type == NET_MESSAGE_STATE && f_IsHost &&
+                    message.as.state.playerIndex == fromPlayer && fromPlayer < f_PlayerCount) {
+                    RecordState(
+                        (long)message.as.state.frame,
+                        fromPlayer,
+                        message.as.state.hashes,
+                        message.as.state.count
+                    );
+                }
+                else if (message.type == NET_MESSAGE_DESYNC && !f_IsHost) {
+                    NoteDesync(
+                        (long)message.as.desync.frame,
+                        message.as.desync.playerIndex,
+                        message.as.desync.differences
+                    );
+                }
             }
 
             enet_packet_destroy(event->packet);
@@ -249,6 +424,12 @@ static bool Begin(int playerIndex, int playerCount, int inputDelay) {
     f_NextLocalFrame = inputDelay;
     SDL_zeroa(f_HasLeft);
     ClearRing();
+    for (int i = 0; i < CHECK_SLOTS; i++) {
+        f_Checks[i].frame = -1;
+    }
+
+    f_PendingCheckCount = 0;
+    f_HasDesynced = false;
     f_IsActive = true;
     SDL_Log(
         "Online: playing as player %d of %d, with %d frames of input delay",
@@ -294,6 +475,14 @@ static bool AwaitGuests(int playerCount, int inputDelay, bool (*shouldStop)(void
                 else if (message.as.hello.version != NET_PROTOCOL_VERSION) {
                     Refuse(event.peer, NET_REFUSAL_VERSION);
                 }
+                else if (message.as.hello.buildChecksum != f_BuildChecksum) {
+                    SDL_Log("Online: refused a player with another build of the port");
+                    Refuse(event.peer, NET_REFUSAL_BUILD);
+                }
+                else if (message.as.hello.romChecksum != f_RomChecksum) {
+                    SDL_Log("Online: refused a player with another ROM");
+                    Refuse(event.peer, NET_REFUSAL_ROM);
+                }
                 else {
                     f_Peers[joined] = event.peer;
                     joined++;
@@ -321,7 +510,13 @@ static bool AwaitGuests(int playerCount, int inputDelay, bool (*shouldStop)(void
     }
 
     for (i = 1; i < playerCount; i++) {
+        NetMessage save = {.type = NET_MESSAGE_SAVE};
         NetMessage start = {.type = NET_MESSAGE_START};
+
+        // The save comes first, and the start after it, in order
+        save.as.save.bytes = f_Save;
+        save.as.save.size = f_SaveSize;
+        Send(f_Peers[i], &save);
 
         start.as.start.playerIndex = (uint8_t)i;
         start.as.start.playerCount = (uint8_t)playerCount;
@@ -350,6 +545,16 @@ static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
     if (f_Host == NULL) {
         SDL_Log("Online: can't listen on port %u; is it in use?", options->port);
         return false;
+    }
+
+    if (options->saveSize > NET_SAVE_SIZE_MAX) {
+        SDL_Log("Online: the save is too big to send");
+        return false;
+    }
+
+    f_SaveSize = options->saveSize;
+    if (f_SaveSize != 0) {
+        SDL_memcpy(f_Save, options->save, f_SaveSize);
     }
 
     f_IsHost = true;
@@ -390,6 +595,7 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
     NetMessage hello = {.type = NET_MESSAGE_HELLO};
     Uint64 deadline;
     bool isConnected = false;
+    bool hasSave = false;
 
     if (!ParseAddress(options->joinAddress, options->port, name, sizeof(name), &address.port)) {
         SDL_Log("Online: can't read the address %s", options->joinAddress);
@@ -437,6 +643,8 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
                 isConnected = true;
                 hello.as.hello.magic = NET_MAGIC;
                 hello.as.hello.version = NET_PROTOCOL_VERSION;
+                hello.as.hello.romChecksum = f_RomChecksum;
+                hello.as.hello.buildChecksum = f_BuildChecksum;
                 Send(f_Peers[0], &hello);
                 enet_host_flush(f_Host);
                 SDL_Log("Online: connected; waiting for the host to start");
@@ -457,7 +665,18 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
                     return false;
                 }
 
-                if (message.type == NET_MESSAGE_START && message.as.start.playerIndex > 0) {
+                if (message.type == NET_MESSAGE_SAVE) {
+                    f_SaveSize = message.as.save.size;
+                    if (f_SaveSize != 0) {
+                        SDL_memcpy(f_Save, message.as.save.bytes, f_SaveSize);
+                    }
+
+                    hasSave = true;
+                    break;
+                }
+
+                if (message.type == NET_MESSAGE_START && message.as.start.playerIndex > 0 &&
+                    hasSave) {
                     return Begin(
                         message.as.start.playerIndex,
                         message.as.start.playerCount,
@@ -486,10 +705,19 @@ bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
     }
 
     f_Lock = SDL_CreateMutex();
-    if (f_Lock == NULL) {
+    f_Save = SDL_malloc(NET_SAVE_SIZE_MAX);
+    if (f_Lock == NULL || f_Save == NULL) {
+        SDL_DestroyMutex(f_Lock);
+        f_Lock = NULL;
+        SDL_free(f_Save);
+        f_Save = NULL;
         enet_deinitialize();
         return false;
     }
+
+    f_RomChecksum = options->romChecksum;
+    f_BuildChecksum = options->buildChecksum;
+    f_SaveSize = 0;
 
     SDL_zeroa(f_Peers);
     f_IsHost = false;
@@ -545,6 +773,9 @@ void StopNetplay(void) {
 
     SDL_zeroa(f_Peers);
     f_IsActive = false;
+    SDL_free(f_Save);
+    f_Save = NULL;
+    f_SaveSize = 0;
     if (f_Lock != NULL) {
         SDL_DestroyMutex(f_Lock);
         f_Lock = NULL;
@@ -589,13 +820,23 @@ NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
         f_NextLocalFrame++;
     }
 
+    SendPendingChecks();
     Service(0);
+    if (f_HasDesynced) {
+        return NETPLAY_FRAME_DESYNCED;
+    }
+
     missing = FindMissingNetplayPlayer(nextFrame);
     if (missing < 0) {
         return NETPLAY_FRAME_READY;
     }
 
     return f_HasLeft[missing] ? NETPLAY_FRAME_LOST : NETPLAY_FRAME_WAITING;
+}
+
+const uint8_t *GetNetplaySave(uint32_t *size) {
+    *size = f_SaveSize;
+    return (f_SaveSize != 0) ? f_Save : NULL;
 }
 
 void WaitForNetplay(int timeoutMs) {

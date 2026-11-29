@@ -45,6 +45,7 @@
 #include "netplay.h"
 #include "options.h"
 #include "port/nusys_host.h"
+#include "port/kmc.h"
 #include "port/os_host.h"
 #include "presenter.h"
 #include "settings_menu.h"
@@ -1111,6 +1112,85 @@ SDL_COMPILE_TIME_ASSERT(netplay_delay, OPTIONS_INPUT_DELAY_MAX == NET_INPUT_DELA
 // How long the game waits for a player before the log says so
 #define NETPLAY_WAIT_LOG_MS 500
 
+// A state check sends the whole state's hash and its parts'
+SDL_COMPILE_TIME_ASSERT(netplay_hashes, 1 + STATE_PART_COUNT <= NET_STATE_HASH_MAX);
+
+static long f_EndedGameFrames;
+static long f_TestDesyncFrame = -1;
+
+// Runs on the game's thread at the end of each of its frames, where nothing
+// else changes its state: logs the state's hashes, and notes them for online
+// play's checks
+static void HandleGameFrameEnd(void) {
+    const long frame = f_EndedGameFrames++;
+    const bool isChecked = IsNetplayActive() && frame % NETPLAY_CHECK_FRAMES == 0;
+    uint64_t hashes[1 + STATE_PART_COUNT];
+    StateHash hash;
+    int i;
+
+    if (frame == f_TestDesyncFrame) {
+        SDL_Log("Going out of step on purpose, at frame %ld", frame);
+        SeedKmcRandom(GetKmcRandomState() + 1);
+    }
+
+    if (!IsStateLogOpen() && !isChecked) {
+        return;
+    }
+
+    HashGameState(&hash);
+    WriteStateLog(&hash);
+    if (isChecked) {
+        hashes[0] = hash.whole;
+        for (i = 0; i < STATE_PART_COUNT; i++) {
+            hashes[1 + i] = hash.parts[i];
+        }
+
+        NoteNetplayState(frame, hashes, 1 + STATE_PART_COUNT);
+    }
+}
+
+// Tells the player why online play stopped: in a box, in a window, and in
+// the log
+static void ShowOnlineProblem(const char *text) {
+    SDL_Log("Online: %s", text);
+    if (f_Window != NULL) {
+        (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, text, f_Window);
+    }
+}
+
+// Says which parts of the state differ, as the desync's bits give them: the
+// first is the whole state's
+static void ShowDesync(void) {
+    char text[512];
+    char parts[256] = "";
+    long frame;
+    int playerIndex;
+    uint16_t differences;
+    int i;
+
+    (void)GetNetplayDesync(&frame, &playerIndex, &differences);
+    for (i = 0; i < STATE_PART_COUNT; i++) {
+        if (differences & (1u << (1 + i))) {
+            if (parts[0] != '\0') {
+                SDL_strlcat(parts, ", ", sizeof(parts));
+            }
+
+            SDL_strlcat(parts, NameStatePart((StatePart)i), sizeof(parts));
+        }
+    }
+
+    (void)SDL_snprintf(
+        text,
+        sizeof(text),
+        "The online game went out of sync: by frame %ld, player %d's game no longer "
+        "matched the host's (%s differed). The game has stopped.",
+        frame,
+        playerIndex + 1,
+        (parts[0] != '\0') ? parts : "its state"
+    );
+    ShowOnlineProblem(text);
+}
+
 static void TakeLocalNetPad(long frame, NetPad *pad) {
     OSContPad contPad;
 
@@ -1157,11 +1237,20 @@ static bool AwaitNetplayFrame(void) {
                 }
 
                 return true;
-            case NETPLAY_FRAME_LOST:
-                SDL_Log(
-                    "Online: player %d has gone, so the game can't go on",
+            case NETPLAY_FRAME_LOST: {
+                char text[128];
+
+                (void)SDL_snprintf(
+                    text,
+                    sizeof(text),
+                    "Player %d has left the online game, so it can't go on.",
                     FindMissingNetplayPlayer(frame) + 1
                 );
+                ShowOnlineProblem(text);
+                return false;
+            }
+            case NETPLAY_FRAME_DESYNCED:
+                ShowDesync();
                 return false;
             case NETPLAY_FRAME_WAITING:
                 break;
@@ -1193,24 +1282,56 @@ static bool AwaitNetplayFrame(void) {
     }
 }
 
+// What tells one build of the port from another, which must match online,
+// as the game's code might differ
+static uint32_t ChecksumBuild(void) {
+    uint32_t crc = SDL_crc32(0, g_PortVersion, SDL_strlen(g_PortVersion));
+
+    return SDL_crc32(crc, g_PortRevision, SDL_strlen(g_PortRevision));
+}
+
 // Hosts or joins as the options say, if they do, and waits for every
-// player; then the game plays the session's controllers. Gives false if
-// it can't.
-static bool StartOnlinePlay(const Options *options) {
+// player; then the game plays the session's controllers, from the host's
+// save. A guest's own save stays as it was. Gives false if it can't.
+static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t romSize) {
     NetplayOptions netplay = {
         .joinAddress = options->joinAddress,
         .port = (uint16_t)options->hostPort,
         .playerCount = options->playerCount,
         .inputDelay = options->inputDelay,
+        .romChecksum = ComputeRomChecksum(rom, romSize),
+        .buildChecksum = ChecksumBuild(),
     };
+    size_t saveSize = 0;
+    void *save = NULL;
+    const uint8_t *sharedSave;
+    uint32_t sharedSize;
+    bool isStarted;
 
     if (!options->isHosting && options->joinAddress == NULL) {
         return true;
     }
 
-    if (!StartNetplay(&netplay, PollQuitEvents)) {
+    if (options->isHosting) {
+        save = ReadSaveMemoryFile(PC_SRAM_SIZE, &saveSize);
+        netplay.save = save;
+        netplay.saveSize = (uint32_t)saveSize;
+        SDL_Log("Online: sharing %s", (save != NULL) ? "this game's save" : "no save");
+    }
+
+    isStarted = StartNetplay(&netplay, PollQuitEvents);
+    SDL_free(save);
+    if (!isStarted) {
         return false;
     }
+
+    if (!options->isHosting) {
+        SetSaveMemoryPath(NULL);
+        SDL_Log("Online: playing on the host's save; this game's own save stays as it was");
+    }
+
+    sharedSave = GetNetplaySave(&sharedSize);
+    UseSaveMemoryImage(sharedSave, sharedSize);
 
     ShareControllers(
         (u8)((1u << GetNetplayPlayerCount()) - 1),
@@ -1391,6 +1512,7 @@ static bool ShutDown(
         _Exit(EXIT_FAILURE);
     }
 
+    osPcSetGameFrameHook(NULL);
     StopStateLog();
     ShareControllers(0, 0, NULL);
     StopNetplay();
@@ -1599,7 +1721,9 @@ int main(int argc, char *argv[]) {
     SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
     PlayInputScript(script);
     RecordFirstPort(f_Recorder);
-    if (!StartOnlinePlay(&options)) {
+    f_TestDesyncFrame = options.testDesyncFrame;
+    osPcSetGameFrameHook(HandleGameFrameEnd);
+    if (!StartOnlinePlay(&options, rom, romSize)) {
         (void)CloseInputRecorder(f_Recorder);
         StopStateLog();
         FreeInputScript(script);

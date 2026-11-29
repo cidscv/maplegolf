@@ -27,9 +27,13 @@ static void TestHello(void) {
 
     message.as.hello.magic = NET_MAGIC;
     message.as.hello.version = NET_PROTOCOL_VERSION;
-    decoded = RoundTrip(&message, 7);
+    message.as.hello.romChecksum = 0xDEADBEEF;
+    message.as.hello.buildChecksum = 0x01234567;
+    decoded = RoundTrip(&message, 15);
     EXPECT(decoded.as.hello.magic == NET_MAGIC);
     EXPECT(decoded.as.hello.version == NET_PROTOCOL_VERSION);
+    EXPECT(decoded.as.hello.romChecksum == 0xDEADBEEF);
+    EXPECT(decoded.as.hello.buildChecksum == 0x01234567);
 }
 
 // An input's fields, in little-endian order, with the stick signed
@@ -80,6 +84,80 @@ static void TestRefusesBadStart(void) {
     EXPECT(!DecodeNetMessage(longDelay, sizeof(longDelay), &message));
 }
 
+// A save of every size up to the most, and none
+static void TestSave(void) {
+    static uint8_t save[NET_SAVE_SIZE_MAX];
+    static uint8_t bytes[NET_SAVE_MESSAGE_SIZE_MAX];
+    NetMessage message = {.type = NET_MESSAGE_SAVE};
+    NetMessage decoded;
+    size_t length;
+    size_t i;
+
+    for (i = 0; i < sizeof(save); i++) {
+        save[i] = (uint8_t)(i * 7);
+    }
+
+    message.as.save.bytes = save;
+    message.as.save.size = NET_SAVE_SIZE_MAX;
+    length = EncodeNetMessage(&message, bytes);
+    EXPECT(length == NET_SAVE_MESSAGE_SIZE_MAX);
+    EXPECT(DecodeNetMessage(bytes, length, &decoded));
+    EXPECT(decoded.as.save.size == NET_SAVE_SIZE_MAX);
+    EXPECT(memcmp(decoded.as.save.bytes, save, NET_SAVE_SIZE_MAX) == 0);
+    // A save whose bytes don't come to its size isn't one
+    EXPECT(!DecodeNetMessage(bytes, length - 1, &decoded));
+    message.as.save.size = 0;
+    EXPECT(EncodeNetMessage(&message, bytes) == 5);
+    EXPECT(DecodeNetMessage(bytes, 5, &decoded));
+    EXPECT(decoded.as.save.size == 0);
+    // Nor is one bigger than any save
+    message.as.save.size = NET_SAVE_SIZE_MAX + 1;
+    EXPECT(EncodeNetMessage(&message, bytes) == 0);
+}
+
+static void TestState(void) {
+    NetMessage message = {.type = NET_MESSAGE_STATE};
+    NetMessage decoded;
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    size_t length;
+    int i;
+
+    message.as.state.playerIndex = 1;
+    message.as.state.frame = 90;
+    message.as.state.count = NET_STATE_HASH_MAX;
+    for (i = 0; i < NET_STATE_HASH_MAX; i++) {
+        message.as.state.hashes[i] = UINT64_C(0x0102030405060708) * (uint64_t)(i + 1);
+    }
+
+    length = EncodeNetMessage(&message, bytes);
+    EXPECT(length == 7 + (8 * NET_STATE_HASH_MAX));
+    EXPECT(length <= NET_MESSAGE_SIZE_MAX);
+    EXPECT(DecodeNetMessage(bytes, length, &decoded));
+    EXPECT(decoded.as.state.playerIndex == 1);
+    EXPECT(decoded.as.state.frame == 90);
+    EXPECT(decoded.as.state.count == NET_STATE_HASH_MAX);
+    for (i = 0; i < NET_STATE_HASH_MAX; i++) {
+        EXPECT(decoded.as.state.hashes[i] == message.as.state.hashes[i]);
+    }
+
+    // The count must match the hashes that follow
+    bytes[6] = NET_STATE_HASH_MAX - 1;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+}
+
+static void TestDesync(void) {
+    NetMessage message = {.type = NET_MESSAGE_DESYNC};
+    NetMessage decoded;
+
+    message.as.desync.frame = 210;
+    message.as.desync.playerIndex = 3;
+    message.as.desync.differences = 0x0103;
+    decoded = RoundTrip(&message, 8);
+    EXPECT(decoded.as.desync.frame == 210);
+    EXPECT(decoded.as.desync.playerIndex == 3);
+    EXPECT(decoded.as.desync.differences == 0x0103);
+}
+
 static void TestRefusesOthers(void) {
     static const uint8_t unknown[] = {99, 0, 0, 0};
     static const uint8_t shortInput[] = {NET_MESSAGE_INPUT, 0, 0, 0};
@@ -97,6 +175,9 @@ int main(void) {
     TestInputBytes();
     TestStart();
     TestRefusesBadStart();
+    TestSave();
+    TestState();
+    TestDesync();
     TestRefusesOthers();
     return ReportTestResults("net_protocol_test");
 }

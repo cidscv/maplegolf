@@ -9,6 +9,7 @@
 #define FRAME_COUNT_MAX 2147483647L
 
 #include <SDL3/SDL.h>
+#include <limits.h>
 
 #include "config.h"
 
@@ -20,7 +21,7 @@ static void PrintUsage(const char *program) {
         "[--screenshot-tween N] "
         "[--input-script PATH] "
         "[--record PATH] [--state-log PATH] [--host PORT [--players N] [--input-delay N]] "
-        "[--join HOST[:PORT]] [--version] [ROM]",
+        "[--join HOST[:PORT]] [--test-desync FRAME] [--version] [ROM]",
         program
     );
 }
@@ -50,6 +51,7 @@ bool ParseOptions(int argc, char **argv, Options *options) {
     options->hostPort = OPTIONS_DEFAULT_PORT;
     options->playerCount = 2;
     options->inputDelay = OPTIONS_DEFAULT_INPUT_DELAY;
+    options->testDesyncFrame = -1;
     for (i = 1; i < argc; i++) {
         const char *argument = argv[i];
 
@@ -163,6 +165,16 @@ bool ParseOptions(int argc, char **argv, Options *options) {
             }
 
             options->inputDelay = (int)number;
+        }
+        else if (SDL_strcmp(argument, "--test-desync") == 0 && i + 1 < argc) {
+            // For testing: nudges the random numbers at the end of the frame,
+            // so that this game goes its own way
+            if (!ReadNumber(argv[++i], 0, LONG_MAX, &number)) {
+                SDL_Log("The frame to go out of step at must be 0 or more");
+                return false;
+            }
+
+            options->testDesyncFrame = number;
         }
         else if (SDL_strcmp(argument, "--join") == 0 && i + 1 < argc) {
             options->joinAddress = argv[++i];

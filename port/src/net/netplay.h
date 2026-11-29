@@ -26,12 +26,22 @@ typedef struct NetplayOptions {
     uint16_t port; // The host's port
     int playerCount; // For a host: the players, itself included, to wait for
     int inputDelay; // For a host: in the game's frames
+    // Which every player's must match, or the games would differ
+    uint32_t romChecksum;
+    uint32_t buildChecksum;
+    // For a host: the save that every player's game starts from
+    const uint8_t *save;
+    uint32_t saveSize; // 0 for none
 } NetplayOptions;
+
+// The game's frames between checks that the games' states are the same
+#define NETPLAY_CHECK_FRAMES 30
 
 typedef enum NetplayFrame {
     NETPLAY_FRAME_READY, // Every player's controller for the frame is here
     NETPLAY_FRAME_WAITING,
     NETPLAY_FRAME_LOST, // A player whose controller is missing has left
+    NETPLAY_FRAME_DESYNCED, // The games' states have gone their separate ways
 } NetplayFrame;
 
 // Fills in the local player's controller for a frame
@@ -63,5 +73,19 @@ int FindMissingNetplayPlayer(long frame);
 // A player's controller for a frame, from any thread. Gives false if it
 // isn't here.
 bool GetNetplayPad(long frame, int playerIndex, NetPad *pad);
+
+// The save that every player's game starts from, which the host sent, or
+// NULL with size 0 for none. It lasts until StopNetplay.
+const uint8_t *GetNetplaySave(uint32_t *size);
+
+// Notes the hashes of the game's state at the end of a frame, the whole
+// state's first, from the game's thread. Every NETPLAY_CHECK_FRAMES frames,
+// the host compares every player's.
+void NoteNetplayState(long frame, const uint64_t *hashes, int count);
+
+// Where the games went their separate ways: the first frame found to differ,
+// the first player whose state differs from the host's, and a bit for each
+// hash that differs. Gives false if they haven't.
+bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences);
 
 #endif

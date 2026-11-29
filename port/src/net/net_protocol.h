@@ -3,10 +3,13 @@
  * fixed fields, in little-endian order. The relay server will read them too,
  * so this knows nothing of the game.
  *
- * A player joining says hello; the host, once everyone has, starts the
- * session, telling each player their number. From then on, each player sends
- * their controller for each of the game's frames, and the host passes every
- * player's on to the others.
+ * A player joining says hello, with checksums of their ROM and their build;
+ * the host, once everyone has, sends its save and starts the session,
+ * telling each player their number. From then on, each player sends their
+ * controller for each of the game's frames, and the host passes every
+ * player's on to the others. Every so often, each player sends hashes of
+ * the game's state at a frame, and the host, if they differ, tells everyone
+ * that the games have gone their separate ways.
  */
 
 #ifndef NET_PROTOCOL_H
@@ -19,23 +22,32 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 1
+#define NET_PROTOCOL_VERSION 2
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
 #define NET_INPUT_DELAY_MAX 30
+// The most bytes of save that the host sends
+#define NET_SAVE_SIZE_MAX 0x8000
+// The most hashes in a state message: the whole state's and its parts'
+#define NET_STATE_HASH_MAX 9
 
 typedef enum NetMessageType {
     NET_MESSAGE_HELLO = 1,
     NET_MESSAGE_START = 2,
     NET_MESSAGE_INPUT = 3,
     NET_MESSAGE_REFUSE = 4,
+    NET_MESSAGE_SAVE = 5,
+    NET_MESSAGE_STATE = 6,
+    NET_MESSAGE_DESYNC = 7,
 } NetMessageType;
 
 typedef enum NetRefusal {
     NET_REFUSAL_VERSION = 1, // Another build
     NET_REFUSAL_FULL = 2, // Every place is taken, or the session has started
     NET_REFUSAL_MALFORMED = 3,
+    NET_REFUSAL_ROM = 4, // Another ROM
+    NET_REFUSAL_BUILD = 5, // Another build of the port
 } NetRefusal;
 
 // A controller as the N64 reads it
@@ -51,6 +63,8 @@ typedef struct NetMessage {
         struct {
             uint32_t magic;
             uint16_t version;
+            uint32_t romChecksum;
+            uint32_t buildChecksum;
         } hello;
         struct {
             uint8_t playerIndex; // The receiver's
@@ -65,17 +79,35 @@ typedef struct NetMessage {
         struct {
             uint8_t reason; // A NetRefusal
         } refuse;
+        struct {
+            const uint8_t *bytes; // Into the packet, when decoded
+            uint32_t size; // 0 for no save
+        } save;
+        struct {
+            uint8_t playerIndex;
+            uint32_t frame;
+            uint8_t count;
+            uint64_t hashes[NET_STATE_HASH_MAX]; // The whole state's first
+        } state;
+        struct {
+            uint32_t frame;
+            uint8_t playerIndex; // The first whose state differs from the host's
+            uint16_t differences; // A bit for each hash that differs
+        } desync;
     } as;
 } NetMessage;
 
-// The most bytes that a message takes
-#define NET_MESSAGE_SIZE_MAX 16
+// The most bytes that a message takes, but for a save, which takes its
+// bytes more
+#define NET_MESSAGE_SIZE_MAX 80
+#define NET_SAVE_MESSAGE_SIZE_MAX (5 + NET_SAVE_SIZE_MAX)
 
-// Writes the message into bytes, which hold NET_MESSAGE_SIZE_MAX, and gives
-// its length
+// Writes the message into bytes, which hold NET_MESSAGE_SIZE_MAX, or
+// NET_SAVE_MESSAGE_SIZE_MAX for a save, and gives its length
 size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes);
 
-// Reads a message, and gives false if the bytes aren't one
+// Reads a message, and gives false if the bytes aren't one. A save's bytes
+// stay in bytes.
 bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message);
 
 // Why a host refused, for a log

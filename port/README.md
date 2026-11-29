@@ -203,8 +203,18 @@ plays the port of their player number. Each controller reaches the game
 `--input-delay` frames after it's read, 3 by default (a tenth of a
 second), so that it has time to reach the other players; the host sets it
 for everyone. Each game waits for every player's controller before it
-plays a frame, and stops if a player it waits for leaves. Start every
-player from the same save, or no save, until the host's save is shared.
+plays a frame, and stops if a player it waits for leaves.
+
+Every player needs the same build of the port and the same ROM: the host
+turns away a player whose differ. Everyone plays on the host's save, which
+the host sends as the game starts. What the game saves goes to the host's
+save alone; each other player's own save stays as it was.
+
+Once a second, each game sends a hash of its state to the host, which
+compares them. If a game has gone its own way, every game stops and says
+at what frame, and which parts of the state differed. Such a desync is a
+bug: please report it, with each player's log. `--test-desync FRAME`
+makes a game go its own way at that frame, to test this.
 
 ## Record and replay a session
 

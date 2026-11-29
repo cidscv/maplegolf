@@ -17,6 +17,9 @@
 
 static SDL_Mutex *f_Lock; // Saves come from the game's threads
 static char *f_Path;
+static void *f_Image; // In place of the file's save, if f_HasImage
+static uint32_t f_ImageSize;
+static bool f_HasImage;
 
 void SetSaveMemoryPath(const char *path) {
     if (f_Lock == NULL) {
@@ -58,6 +61,15 @@ void PcLoadSaveMemory(u8 *image, u32 size) {
     }
 
     SDL_LockMutex(f_Lock);
+    if (f_HasImage) {
+        if (f_ImageSize == size) {
+            SDL_memcpy(image, f_Image, size);
+        }
+
+        SDL_UnlockMutex(f_Lock);
+        return;
+    }
+
     contents = (f_Path != NULL) ? SDL_LoadFile(f_Path, &fileSize) : NULL;
     if (contents != NULL && fileSize == size) {
         SDL_memcpy(image, contents, size);
@@ -73,6 +85,48 @@ void PcLoadSaveMemory(u8 *image, u32 size) {
 
     SDL_UnlockMutex(f_Lock);
     SDL_free(contents);
+}
+
+void *ReadSaveMemoryFile(uint32_t size, size_t *fileSize) {
+    void *contents = NULL;
+
+    *fileSize = 0;
+    if (f_Lock == NULL) {
+        return NULL;
+    }
+
+    SDL_LockMutex(f_Lock);
+    if (f_Path != NULL) {
+        contents = SDL_LoadFile(f_Path, fileSize);
+    }
+
+    SDL_UnlockMutex(f_Lock);
+    if (contents != NULL && *fileSize != size) {
+        SDL_free(contents);
+        contents = NULL;
+        *fileSize = 0;
+    }
+
+    return contents;
+}
+
+void UseSaveMemoryImage(const void *image, uint32_t size) {
+    void *copy = (size != 0) ? SDL_malloc(size) : NULL;
+
+    if (f_Lock == NULL) {
+        f_Lock = SDL_CreateMutex();
+    }
+
+    if (copy != NULL) {
+        SDL_memcpy(copy, image, size);
+    }
+
+    SDL_LockMutex(f_Lock);
+    SDL_free(f_Image);
+    f_Image = copy;
+    f_ImageSize = (copy != NULL) ? size : 0;
+    f_HasImage = true;
+    SDL_UnlockMutex(f_Lock);
 }
 
 bool ChecksumSaveMemory(uint32_t size, uint32_t *crc) {

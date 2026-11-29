@@ -40,6 +40,7 @@ typedef struct Options {
     int playerCount;
     int inputDelay; // In the game's frames
     const char *joinAddress;
+    long testDesyncFrame; // A frame to change the game's state at, or -1
     bool isFullscreen;
     bool isGpuDebug;
     bool isHeadless;
