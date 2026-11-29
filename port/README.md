@@ -204,20 +204,37 @@ Then reconnect the adapter.
 
 ### Play online (early test)
 
-Online play is being built: for now, one player hosts and the others join
-by address, from the command line, and everyone starts the game from boot
-together. There is no lobby or relay server yet, so the host's port must
-be reachable, as on one machine or a local network. The settings menu
-can't open during an online game, and the game doesn't pause when its
-window loses the focus.
+Online play is being built: for now, games are started from the command
+line, and everyone starts the game from boot together. There is no lobby
+yet. The settings menu can't open during an online game, and the game
+doesn't pause when its window loses the focus.
 
-Host a game for 2 players, on port 27064 unless you give another:
+Players meet in one of two ways. Through a relay server, which
+[`relay/README.md`](relay/README.md) sets up, the host makes a room and
+the others join it by its code, and nobody forwards a port. Host a room
+for 2 players:
+
+```sh
+build/pc/linux/port/src/mariogolf64 --host-room --players 2 --relay RELAY[:PORT] baserom.us.z64
+```
+
+The room's code, 5 letters, shows in the log and the window's title, and
+goes to the clipboard. Join the room, with the code in capitals or not:
+
+```sh
+build/pc/linux/port/src/mariogolf64 --join-room CODE --relay RELAY[:PORT] baserom.us.z64
+```
+
+A build configured with `-DMG64_DEFAULT_RELAY=RELAY[:PORT]` needs no
+`--relay`. Or, straight between games, where the host's UDP port can be
+reached, as on one machine, a local network, or a forwarded port, host on
+port 27064 unless you give another:
 
 ```sh
 build/pc/linux/port/src/mariogolf64 --host 27064 --players 2 baserom.us.z64
 ```
 
-Join it, from the same machine or another:
+And join it:
 
 ```sh
 build/pc/linux/port/src/mariogolf64 --join HOST[:PORT] baserom.us.z64
@@ -372,6 +389,7 @@ what it holds.
 | `src/menu/`     | The settings menu, drawn with Dear ImGui                           |
 | `src/net/`      | Online play: the session and its messages, over ENet               |
 | `src/game/`     | The game's data in the host's layout, and the state's hashes       |
+| `relay/`        | The relay server, which carries online games between players       |
 | `package/`      | What the Windows zip holds beside the program                      |
 | `android/`      | The Android app's Gradle project and manifest                      |
 | `tests/`        | Unit tests and fuzz targets, run by CTest                          |

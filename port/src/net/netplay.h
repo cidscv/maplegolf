@@ -5,9 +5,9 @@
  * frames before the game needs it, the input delay, and the game waits, if
  * it must, until every player's has come.
  *
- * One player hosts: the others connect to them, and the host passes each
- * player's controllers on to the rest. A relay server is to take that part
- * later, for players who can't reach each other.
+ * One player hosts: the others connect to them, straight or through a
+ * relay server's room (see net_link.h), and the host passes each player's
+ * controllers on to the rest.
  */
 
 #ifndef NETPLAY_H
@@ -24,6 +24,12 @@
 typedef struct NetplayOptions {
     const char *joinAddress; // The host's name or address to join, or NULL to host
     uint16_t port; // The host's port
+    // Through a relay: its name or address, with a port if not the default,
+    // or NULL to connect straight to the host
+    const char *relayAddress;
+    const char *roomCode; // Through a relay, the room to join, or NULL to host
+    // For a host through a relay: shows the room's code, for the others
+    void (*showRoomCode)(const char *code);
     int playerCount; // For a host: the players, itself included, to wait for
     int inputDelay; // For a host: in the game's frames
     // Which every player's must match, or the games would differ
@@ -86,6 +92,10 @@ void NoteNetplayState(long frame, const uint64_t *hashes, int count);
 // Where the games went their separate ways: the first frame found to differ,
 // the first player whose state differs from the host's, and a bit for each
 // hash that differs. Gives false if they haven't.
+// Whether the connection to the relay server went, which ends the session
+// as a player leaving does
+bool HasNetplayLostRelay(void);
+
 // Why StartNetplay failed, as a sentence for the player; NULL if it didn't,
 // or if the player stopped it
 const char *GetNetplayProblem(void);

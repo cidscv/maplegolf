@@ -20,8 +20,9 @@ static void PrintUsage(const char *program) {
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--screenshot-tween N] "
         "[--input-script PATH] "
-        "[--record PATH] [--state-log PATH] [--host PORT [--players N] [--input-delay N]] "
-        "[--join HOST[:PORT]] [--test-desync FRAME] [--version] [ROM]",
+        "[--record PATH] [--state-log PATH] [--host PORT | --host-room] [--players N] [--input-delay N] "
+        "[--join HOST[:PORT] | --join-room CODE] [--relay HOST[:PORT]] [--test-desync FRAME] "
+        "[--version] [ROM]",
         program
     );
 }
@@ -179,6 +180,16 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         else if (SDL_strcmp(argument, "--join") == 0 && i + 1 < argc) {
             options->joinAddress = argv[++i];
         }
+        else if (SDL_strcmp(argument, "--host-room") == 0) {
+            options->isHosting = true;
+            options->isRoomHosted = true;
+        }
+        else if (SDL_strcmp(argument, "--join-room") == 0 && i + 1 < argc) {
+            options->roomCode = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--relay") == 0 && i + 1 < argc) {
+            options->relayAddress = argv[++i];
+        }
         else if (SDL_strcmp(argument, "--headless") == 0) {
             options->isHeadless = true;
         }
@@ -200,8 +211,10 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         }
     }
 
-    if (options->isHosting && options->joinAddress != NULL) {
-        SDL_Log("A game either hosts or joins, not both");
+    if ((options->isHosting ? 1 : 0) + (options->joinAddress != NULL ? 1 : 0) +
+            (options->roomCode != NULL ? 1 : 0) >
+        1) {
+        SDL_Log("A game either hosts or joins, once");
         return false;
     }
 

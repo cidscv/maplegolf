@@ -1,0 +1,11 @@
+The others connect straight to the host:
+
+ 1. The host forwards UDP port 27064 on their router to their computer.
+    How to do it depends on the router: search for its model and "port
+    forwarding".
+ 2. The host starts "Host an online game.bat", and says how many play.
+ 3. The host tells the others their public address, which a search for
+    "what is my IP" shows.
+ 4. The host lets the game through the Windows firewall, if Windows asks.
+ 5. Everyone else starts "Join an online game.bat" and types the host's
+    address.

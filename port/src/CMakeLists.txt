@@ -98,12 +98,33 @@ target_link_libraries(mariogolf64 PRIVATE
     mg64_gu
     SDL3::SDL3
 )
+# The relay server that online games use for room codes, unless --relay
+# names another: "name" or "name:port". Empty for none, when only --relay
+# or playing straight between games works.
+set(MG64_DEFAULT_RELAY "" CACHE STRING "The relay server's address that the program uses by default")
+set_property(SOURCE platform/main.c APPEND PROPERTY
+    COMPILE_DEFINITIONS "MG64_DEFAULT_RELAY=\"${MG64_DEFAULT_RELAY}\""
+)
+
 # The Windows build's zip, for players: the program, a readme, and
 # shortcuts that host and join online games. The text files get Windows'
 # line ends, which cmd needs of a batch file.
 if(WIN32)
     set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/mariogolf64")
     set(package_sources "${PROJECT_SOURCE_DIR}/port/package/windows")
+    # With a relay, the shortcuts make and join rooms by code; without, the
+    # host forwards a port, and the others type its address
+    if(MG64_DEFAULT_RELAY STREQUAL "")
+        set(MG64_PACKAGE_USES_RELAY 0)
+        file(READ "${PROJECT_SOURCE_DIR}/port/package/windows/online-direct.txt" MG64_PACKAGE_ONLINE_STEPS)
+    else()
+        set(MG64_PACKAGE_USES_RELAY 1)
+        file(READ "${PROJECT_SOURCE_DIR}/port/package/windows/online-relay.txt" MG64_PACKAGE_ONLINE_STEPS)
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PROJECT_SOURCE_DIR}/port/package/windows/online-direct.txt"
+        "${PROJECT_SOURCE_DIR}/port/package/windows/online-relay.txt"
+    )
     foreach(file IN ITEMS "README.txt" "Host an online game.bat" "Join an online game.bat")
         configure_file("${package_sources}/${file}" "${package_dir}/${file}" @ONLY NEWLINE_STYLE CRLF)
     endforeach()

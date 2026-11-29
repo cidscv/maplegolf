@@ -33,13 +33,17 @@ typedef struct Options {
     AspectChoice aspect;
     long frameLimit; // Retraces to run, or 0 for no limit
     long gameFrameLimit; // The game's frames to run, or 0 for no limit
-    // Online play: to host on hostPort for playerCount players, or to join
-    // the host at joinAddress, "name" or "name:port"
+    // Online play: to host for playerCount players, on hostPort or in a
+    // relay server's room, or to join the host at joinAddress, "name" or
+    // "name:port", or the room with roomCode
     bool isHosting;
+    bool isRoomHosted; // Through the relay server, not on hostPort
     int hostPort;
     int playerCount;
     int inputDelay; // In the game's frames
     const char *joinAddress;
+    const char *roomCode; // As typed
+    const char *relayAddress; // "name" or "name:port", or NULL for the built-in
     long testDesyncFrame; // A frame to change the game's state at, or -1
     bool isFullscreen;
     bool isGpuDebug;

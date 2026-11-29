@@ -1,18 +1,16 @@
 #include "netplay.h"
 
 #include <SDL3/SDL.h>
-#include <enet/enet.h>
+
+#include "net_link.h"
 
 // The frames of controllers kept, from the game's next onwards: more than any
 // player can be ahead, which is twice the input delay at most
 #define RING_FRAMES 256
-#define CHANNEL_COUNT 1
 // How long a join waits for the host to answer
 #define CONNECT_TIMEOUT_MS 10000
 // How long each wait for the network lasts, between asking whether to stop
 #define WAIT_SLICE_MS 50
-// How long a disconnection may take to be heard
-#define DISCONNECT_TIMEOUT_MS 1000
 // The checks of the games' states that the host keeps open at once, and
 // those that the game's thread may note before the platform's sends them
 #define CHECK_SLOTS 16
@@ -29,9 +27,10 @@ static bool f_IsHost;
 static int f_PlayerIndex;
 static int f_PlayerCount;
 static int f_InputDelay;
-static ENetHost *f_Host;
-// A guest's connection to the host, or for the host, each guest's, by player
-static ENetPeer *f_Peers[NET_PLAYER_MAX];
+static bool f_HasLinks;
+// A guest's link to the host, or for the host, each guest's, by player; -1
+// for none, and for the local player
+static int f_Links[NET_PLAYER_MAX];
 static bool f_HasLeft[NET_PLAYER_MAX];
 static long f_NextLocalFrame; // The local player's next frame to send
 
@@ -59,6 +58,7 @@ static StateCheck f_Checks[CHECK_SLOTS];
 static StateCheck f_PendingChecks[PENDING_CHECK_MAX];
 static int f_PendingCheckCount;
 static bool f_HasDesynced;
+static bool f_HasLostRelay;
 static long f_DesyncFrame;
 static int f_DesyncPlayer;
 static uint16_t f_DesyncDifferences;
@@ -134,38 +134,32 @@ bool GetNetplayPad(long frame, int playerIndex, NetPad *pad) {
 
 // --- Messages ---
 
-static void Send(ENetPeer *peer, const NetMessage *message) {
+static void Send(int link, const NetMessage *message) {
     // Big enough for a save; only the platform's thread sends
     static uint8_t bytes[NET_SAVE_MESSAGE_SIZE_MAX];
     const size_t length = EncodeNetMessage(message, bytes);
-    ENetPacket *packet;
 
-    if (length == 0) {
-        return;
-    }
-
-    packet = enet_packet_create(bytes, length, ENET_PACKET_FLAG_RELIABLE);
-    if (packet != NULL && enet_peer_send(peer, 0, packet) != 0) {
-        enet_packet_destroy(packet);
+    if (length != 0 && link >= 0) {
+        SendOverNetLink(link, bytes, length);
     }
 }
 
-static void Refuse(ENetPeer *peer, NetRefusal reason) {
+static void Refuse(int link, NetRefusal reason) {
     NetMessage message = {.type = NET_MESSAGE_REFUSE, .as.refuse.reason = (uint8_t)reason};
 
-    Send(peer, &message);
-    enet_peer_disconnect_later(peer, 0);
+    Send(link, &message);
+    CloseNetLink(link);
 }
 
-static bool Receive(const ENetPacket *packet, NetMessage *message) {
-    return DecodeNetMessage(packet->data, packet->dataLength, message);
+static bool Receive(const NetLinkEvent *event, NetMessage *message) {
+    return DecodeNetMessage(event->bytes, event->size, message);
 }
 
-static int FindPeerPlayer(const ENetPeer *peer) {
+static int FindLinkPlayer(int link) {
     int i;
 
     for (i = 0; i < NET_PLAYER_MAX; i++) {
-        if (f_Peers[i] == peer) {
+        if (link >= 0 && f_Links[i] == link) {
             return i;
         }
     }
@@ -173,13 +167,21 @@ static int FindPeerPlayer(const ENetPeer *peer) {
     return -1;
 }
 
+static void ClearLinks(void) {
+    int i;
+
+    for (i = 0; i < NET_PLAYER_MAX; i++) {
+        f_Links[i] = -1;
+    }
+}
+
 // The host passes a player's message on to every guest but theirs
 static void ForwardToGuests(const NetMessage *message, int fromPlayer) {
     int i;
 
     for (i = 1; i < f_PlayerCount; i++) {
-        if (i != fromPlayer && f_Peers[i] != NULL) {
-            Send(f_Peers[i], message);
+        if (i != fromPlayer && f_Links[i] >= 0) {
+            Send(f_Links[i], message);
         }
     }
 }
@@ -193,8 +195,8 @@ static void SendLocalInput(long frame, const NetPad *pad) {
     if (f_IsHost) {
         ForwardToGuests(&message, f_PlayerIndex);
     }
-    else if (f_Peers[0] != NULL) {
-        Send(f_Peers[0], &message);
+    else {
+        Send(f_Links[0], &message);
     }
 }
 
@@ -202,7 +204,7 @@ static void NotePlayerLeft(int playerIndex) {
     if (playerIndex >= 0 && !f_HasLeft[playerIndex]) {
         SDL_Log("Online: player %d left", playerIndex + 1);
         f_HasLeft[playerIndex] = true;
-        f_Peers[playerIndex] = NULL;
+        f_Links[playerIndex] = -1;
     }
 }
 
@@ -322,7 +324,7 @@ static void SendPendingChecks(void) {
         if (f_IsHost) {
             RecordState(checks[i].frame, f_PlayerIndex, checks[i].hashes[0], checks[i].count);
         }
-        else if (f_Peers[0] != NULL) {
+        else if (f_Links[0] >= 0) {
             NetMessage message = {.type = NET_MESSAGE_STATE};
 
             message.as.state.playerIndex = (uint8_t)f_PlayerIndex;
@@ -333,9 +335,13 @@ static void SendPendingChecks(void) {
                 checks[i].hashes[0],
                 (size_t)checks[i].count * sizeof(checks[i].hashes[0][0])
             );
-            Send(f_Peers[0], &message);
+            Send(f_Links[0], &message);
         }
     }
+}
+
+bool HasNetplayLostRelay(void) {
+    return f_HasLostRelay;
 }
 
 const char *GetNetplayProblem(void) {
@@ -353,46 +359,50 @@ bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences) {
 }
 
 // Handles what came while the session plays
-static void HandleSessionEvent(const ENetEvent *event) {
+static void HandleSessionEvent(const NetLinkEvent *event) {
     NetMessage message;
-    const int fromPlayer = FindPeerPlayer(event->peer);
+    const int fromPlayer = FindLinkPlayer(event->link);
 
     switch (event->type) {
-        case ENET_EVENT_TYPE_CONNECT:
-            Refuse(event->peer, NET_REFUSAL_FULL);
-            break;
-        case ENET_EVENT_TYPE_RECEIVE:
-            if (fromPlayer >= 0 && Receive(event->packet, &message)) {
-                if (message.type == NET_MESSAGE_INPUT) {
-                    HandleInput(&message, fromPlayer);
-                }
-                else if (message.type == NET_MESSAGE_STATE && f_IsHost &&
-                    message.as.state.playerIndex == fromPlayer && fromPlayer < f_PlayerCount) {
-                    RecordState(
-                        (long)message.as.state.frame,
-                        fromPlayer,
-                        message.as.state.hashes,
-                        message.as.state.count
-                    );
-                }
-                else if (message.type == NET_MESSAGE_DESYNC && !f_IsHost) {
-                    NoteDesync(
-                        (long)message.as.desync.frame,
-                        message.as.desync.playerIndex,
-                        message.as.desync.differences
-                    );
-                }
+        case NET_LINK_CONNECTED:
+            if (f_IsHost) {
+                Refuse(event->link, NET_REFUSAL_FULL);
             }
 
-            enet_packet_destroy(event->packet);
             break;
-        case ENET_EVENT_TYPE_DISCONNECT:
+        case NET_LINK_RECEIVED:
+            if (fromPlayer < 0 || !Receive(event, &message)) {
+                break;
+            }
+
+            if (message.type == NET_MESSAGE_INPUT) {
+                HandleInput(&message, fromPlayer);
+            }
+            else if (message.type == NET_MESSAGE_STATE && f_IsHost &&
+                message.as.state.playerIndex == fromPlayer && fromPlayer < f_PlayerCount) {
+                RecordState(
+                    (long)message.as.state.frame,
+                    fromPlayer,
+                    message.as.state.hashes,
+                    message.as.state.count
+                );
+            }
+            else if (message.type == NET_MESSAGE_DESYNC && !f_IsHost) {
+                NoteDesync(
+                    (long)message.as.desync.frame,
+                    message.as.desync.playerIndex,
+                    message.as.desync.differences
+                );
+            }
+
+            break;
+        case NET_LINK_CLOSED:
             if (f_IsHost) {
                 NotePlayerLeft(fromPlayer);
             }
             else if (fromPlayer == 0) {
                 SDL_Log("Online: the host left");
-                f_Peers[0] = NULL;
+                f_Links[0] = -1;
                 for (int i = 0; i < f_PlayerCount; i++) {
                     if (i != f_PlayerIndex) {
                         f_HasLeft[i] = true;
@@ -401,25 +411,30 @@ static void HandleSessionEvent(const ENetEvent *event) {
             }
 
             break;
-        case ENET_EVENT_TYPE_NONE:
+        case NET_LINK_RELAY_LOST:
+            SDL_Log("Online: lost the relay server");
+            f_HasLostRelay = true;
+            break;
+        case NET_LINK_ROOM_OPENED:
+        case NET_LINK_REFUSED:
             break;
     }
 }
 
 static void Service(int timeoutMs) {
-    ENetEvent event;
+    NetLinkEvent event;
 
-    if (f_Host == NULL) {
+    if (!f_HasLinks) {
         return;
     }
 
-    if (enet_host_service(f_Host, &event, (enet_uint32)timeoutMs) > 0) {
+    if (PollNetLinks(timeoutMs, &event)) {
         do {
             HandleSessionEvent(&event);
-        } while (enet_host_check_events(f_Host, &event) > 0);
+        } while (PollNetLinks(0, &event));
     }
 
-    enet_host_flush(f_Host);
+    FlushNetLinks();
 }
 
 // --- Starting ---
@@ -437,6 +452,7 @@ static bool Begin(int playerIndex, int playerCount, int inputDelay) {
 
     f_PendingCheckCount = 0;
     f_HasDesynced = false;
+    f_HasLostRelay = false;
     f_IsActive = true;
     SDL_Log(
         "Online: playing as player %d of %d, with %d frames of input delay",
@@ -445,94 +461,6 @@ static bool Begin(int playerIndex, int playerCount, int inputDelay) {
         inputDelay
     );
     return true;
-}
-
-// The host waits for each guest's hello, gives it the next number, and
-// starts everyone once all have come
-static bool AwaitGuests(int playerCount, int inputDelay, bool (*shouldStop)(void)) {
-    int joined = 1;
-    int i;
-
-    SDL_Log("Online: waiting for %d more players", playerCount - joined);
-    while (joined < playerCount) {
-        ENetEvent event;
-        NetMessage message;
-        int playerIndex;
-
-        if (shouldStop()) {
-            return false;
-        }
-
-        if (enet_host_service(f_Host, &event, WAIT_SLICE_MS) <= 0) {
-            continue;
-        }
-
-        playerIndex = FindPeerPlayer(event.peer);
-        switch (event.type) {
-            case ENET_EVENT_TYPE_CONNECT:
-                break;
-            case ENET_EVENT_TYPE_RECEIVE:
-                if (playerIndex >= 0) {
-                    // A player says hello only once
-                }
-                else if (!Receive(event.packet, &message) || message.type != NET_MESSAGE_HELLO ||
-                    message.as.hello.magic != NET_MAGIC) {
-                    Refuse(event.peer, NET_REFUSAL_MALFORMED);
-                }
-                else if (message.as.hello.version != NET_PROTOCOL_VERSION) {
-                    Refuse(event.peer, NET_REFUSAL_VERSION);
-                }
-                else if (message.as.hello.buildChecksum != f_BuildChecksum) {
-                    SDL_Log("Online: refused a player with another build of the port");
-                    Refuse(event.peer, NET_REFUSAL_BUILD);
-                }
-                else if (message.as.hello.romChecksum != f_RomChecksum) {
-                    SDL_Log("Online: refused a player with another ROM");
-                    Refuse(event.peer, NET_REFUSAL_ROM);
-                }
-                else {
-                    f_Peers[joined] = event.peer;
-                    joined++;
-                    SDL_Log("Online: player %d joined", joined);
-                }
-
-                enet_packet_destroy(event.packet);
-                break;
-            case ENET_EVENT_TYPE_DISCONNECT:
-                // A player who leaves before the start gives up their place
-                if (playerIndex >= 0) {
-                    SDL_Log("Online: player %d left before the start", playerIndex + 1);
-                    for (i = playerIndex; i + 1 < joined; i++) {
-                        f_Peers[i] = f_Peers[i + 1];
-                    }
-
-                    joined--;
-                    f_Peers[joined] = NULL;
-                }
-
-                break;
-            case ENET_EVENT_TYPE_NONE:
-                break;
-        }
-    }
-
-    for (i = 1; i < playerCount; i++) {
-        NetMessage save = {.type = NET_MESSAGE_SAVE};
-        NetMessage start = {.type = NET_MESSAGE_START};
-
-        // The save comes first, and the start after it, in order
-        save.as.save.bytes = f_Save;
-        save.as.save.size = f_SaveSize;
-        Send(f_Peers[i], &save);
-
-        start.as.start.playerIndex = (uint8_t)i;
-        start.as.start.playerCount = (uint8_t)playerCount;
-        start.as.start.inputDelay = (uint8_t)inputDelay;
-        Send(f_Peers[i], &start);
-    }
-
-    enet_host_flush(f_Host);
-    return Begin(0, playerCount, inputDelay);
 }
 
 // Logs why the session can't start, and keeps it for GetNetplayProblem
@@ -545,38 +473,108 @@ SDL_PRINTF_VARARG_FUNC(1) static void Fail(SDL_PRINTF_FORMAT_STRING const char *
     SDL_Log("Online: %s", f_Problem);
 }
 
-static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
-    ENetAddress address = {.host = ENET_HOST_ANY, .port = options->port};
+// The host waits for each guest's hello, gives it the next number, and
+// starts everyone once all have come. Through a relay, it first waits for
+// the room, and shows its code.
+static bool AwaitGuests(const NetplayOptions *options, bool (*shouldStop)(void)) {
+    const int playerCount = options->playerCount;
+    int joined = 1;
+    int i;
 
-    if (options->playerCount < 1 || options->playerCount > NET_PLAYER_MAX) {
-        Fail("A session has 1 to %d players.", NET_PLAYER_MAX);
-        return false;
+    if (options->relayAddress == NULL) {
+        SDL_Log("Online: waiting for %d more players", playerCount - joined);
     }
 
-    if (options->inputDelay < 0 || options->inputDelay > NET_INPUT_DELAY_MAX) {
-        Fail("The input delay is 0 to %d frames.", NET_INPUT_DELAY_MAX);
-        return false;
+    while (joined < playerCount) {
+        NetLinkEvent event;
+        NetMessage message;
+        int playerIndex;
+
+        if (shouldStop()) {
+            return false;
+        }
+
+        if (!PollNetLinks(WAIT_SLICE_MS, &event)) {
+            continue;
+        }
+
+        playerIndex = FindLinkPlayer(event.link);
+        switch (event.type) {
+            case NET_LINK_ROOM_OPENED:
+                SDL_Log("Online: the room's code is %s", event.code);
+                SDL_Log("Online: waiting for %d more players", playerCount - joined);
+                if (options->showRoomCode != NULL) {
+                    options->showRoomCode(event.code);
+                }
+
+                break;
+            case NET_LINK_REFUSED:
+                Fail("The relay server can't make a room, as %s.", DescribeRelayRefusal(event.refusal));
+                return false;
+            case NET_LINK_CONNECTED:
+                break;
+            case NET_LINK_RECEIVED:
+                if (playerIndex >= 0) {
+                    // A player says hello only once
+                }
+                else if (!Receive(&event, &message) || message.type != NET_MESSAGE_HELLO ||
+                    message.as.hello.magic != NET_MAGIC) {
+                    Refuse(event.link, NET_REFUSAL_MALFORMED);
+                }
+                else if (message.as.hello.version != NET_PROTOCOL_VERSION) {
+                    Refuse(event.link, NET_REFUSAL_VERSION);
+                }
+                else if (message.as.hello.buildChecksum != f_BuildChecksum) {
+                    SDL_Log("Online: refused a player with another build of the port");
+                    Refuse(event.link, NET_REFUSAL_BUILD);
+                }
+                else if (message.as.hello.romChecksum != f_RomChecksum) {
+                    SDL_Log("Online: refused a player with another ROM");
+                    Refuse(event.link, NET_REFUSAL_ROM);
+                }
+                else {
+                    f_Links[joined] = event.link;
+                    joined++;
+                    SDL_Log("Online: player %d joined", joined);
+                }
+
+                break;
+            case NET_LINK_RELAY_LOST:
+                Fail("Lost the connection to the relay server.");
+                return false;
+            case NET_LINK_CLOSED:
+                // A player who leaves before the start gives up their place
+                if (playerIndex > 0) {
+                    SDL_Log("Online: player %d left before the start", playerIndex + 1);
+                    for (i = playerIndex; i + 1 < joined; i++) {
+                        f_Links[i] = f_Links[i + 1];
+                    }
+
+                    joined--;
+                    f_Links[joined] = -1;
+                }
+
+                break;
+        }
     }
 
-    f_Host = enet_host_create(&address, NET_PLAYER_MAX, CHANNEL_COUNT, 0, 0);
-    if (f_Host == NULL) {
-        Fail("Can't host on port %u. Is another program using it?", options->port);
-        return false;
+    for (i = 1; i < playerCount; i++) {
+        NetMessage save = {.type = NET_MESSAGE_SAVE};
+        NetMessage start = {.type = NET_MESSAGE_START};
+
+        // The save comes first, and the start after it, in order
+        save.as.save.bytes = f_Save;
+        save.as.save.size = f_SaveSize;
+        Send(f_Links[i], &save);
+
+        start.as.start.playerIndex = (uint8_t)i;
+        start.as.start.playerCount = (uint8_t)playerCount;
+        start.as.start.inputDelay = (uint8_t)options->inputDelay;
+        Send(f_Links[i], &start);
     }
 
-    if (options->saveSize > NET_SAVE_SIZE_MAX) {
-        Fail("The save is too big to send.");
-        return false;
-    }
-
-    f_SaveSize = options->saveSize;
-    if (f_SaveSize != 0) {
-        SDL_memcpy(f_Save, options->save, f_SaveSize);
-    }
-
-    f_IsHost = true;
-    SDL_Log("Online: hosting on port %u", options->port);
-    return AwaitGuests(options->playerCount, options->inputDelay, shouldStop);
+    FlushNetLinks();
+    return Begin(0, playerCount, options->inputDelay);
 }
 
 // Splits "name:port" into the name and the port, which defaults
@@ -605,41 +603,105 @@ static bool ParseAddress(const char *text, uint16_t defaultPort, char *name, siz
     return true;
 }
 
+static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
+    if (options->playerCount < 1 || options->playerCount > NET_PLAYER_MAX) {
+        Fail("A session has 1 to %d players.", NET_PLAYER_MAX);
+        return false;
+    }
+
+    if (options->inputDelay < 0 || options->inputDelay > NET_INPUT_DELAY_MAX) {
+        Fail("The input delay is 0 to %d frames.", NET_INPUT_DELAY_MAX);
+        return false;
+    }
+
+    if (options->saveSize > NET_SAVE_SIZE_MAX) {
+        Fail("The save is too big to send.");
+        return false;
+    }
+
+    if (options->relayAddress != NULL) {
+        char name[256];
+        uint16_t port;
+
+        if (!ParseAddress(options->relayAddress, RELAY_DEFAULT_PORT, name, sizeof(name), &port)) {
+            Fail("Can't read the relay server's address %s.", options->relayAddress);
+            return false;
+        }
+
+        if (!OpenRelayRoom(name, port)) {
+            Fail("Can't find the relay server %s.", name);
+            return false;
+        }
+
+        SDL_Log("Online: asking the relay server %s:%u for a room", name, port);
+    }
+    else {
+        if (!ListenForNetLinks(options->port)) {
+            Fail("Can't host on port %u. Is another program using it?", options->port);
+            return false;
+        }
+
+        SDL_Log("Online: hosting on port %u", options->port);
+    }
+
+    f_SaveSize = options->saveSize;
+    if (f_SaveSize != 0) {
+        SDL_memcpy(f_Save, options->save, f_SaveSize);
+    }
+
+    f_IsHost = true;
+    return AwaitGuests(options, shouldStop);
+}
+
+// Connects to the host, or to the relay and the host's room; false if the
+// address can't be read or found
+static bool ConnectToHost(const NetplayOptions *options) {
+    const bool isRelay = options->relayAddress != NULL;
+    const char *address = isRelay ? options->relayAddress : options->joinAddress;
+    const uint16_t defaultPort = isRelay ? RELAY_DEFAULT_PORT : options->port;
+    char name[256];
+    uint16_t port;
+
+    if (!ParseAddress(address, defaultPort, name, sizeof(name), &port)) {
+        Fail("Can't read the address %s.", address);
+        return false;
+    }
+
+    if (isRelay) {
+        if (!JoinRelayRoom(name, port, options->roomCode)) {
+            Fail("Can't find the relay server %s.", name);
+            return false;
+        }
+
+        SDL_Log("Online: joining room %s on the relay server %s:%u", options->roomCode, name, port);
+    }
+    else {
+        if (!ConnectNetLink(name, port)) {
+            Fail("Can't find %s. Check the address.", name);
+            return false;
+        }
+
+        SDL_Log("Online: joining %s:%u", name, port);
+    }
+
+    return true;
+}
+
 // A guest waits to connect, says hello, and waits for the start
 static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
-    char name[256];
-    ENetAddress address;
+    const bool isRelay = options->relayAddress != NULL;
     NetMessage hello = {.type = NET_MESSAGE_HELLO};
     Uint64 deadline;
     bool isConnected = false;
     bool hasSave = false;
 
-    if (!ParseAddress(options->joinAddress, options->port, name, sizeof(name), &address.port)) {
-        Fail("Can't read the address %s.", options->joinAddress);
+    if (!ConnectToHost(options)) {
         return false;
     }
 
-    if (enet_address_set_host(&address, name) != 0) {
-        Fail("Can't find %s. Check the address.", name);
-        return false;
-    }
-
-    f_Host = enet_host_create(NULL, 1, CHANNEL_COUNT, 0, 0);
-    if (f_Host == NULL) {
-        Fail("Can't open a connection.");
-        return false;
-    }
-
-    f_Peers[0] = enet_host_connect(f_Host, &address, CHANNEL_COUNT, 0);
-    if (f_Peers[0] == NULL) {
-        Fail("Can't connect to %s.", options->joinAddress);
-        return false;
-    }
-
-    SDL_Log("Online: joining %s:%u", name, address.port);
     deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
     while (true) {
-        ENetEvent event;
+        NetLinkEvent event;
         NetMessage message;
 
         if (shouldStop()) {
@@ -647,34 +709,38 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
         }
 
         if (!isConnected && SDL_GetTicks() > deadline) {
-            Fail(
-                "%s didn't answer. Check the address, and that the host is waiting with its "
-                "port forwarded.",
-                options->joinAddress
-            );
+            if (isRelay) {
+                Fail("The relay server %s didn't answer.", options->relayAddress);
+            }
+            else {
+                Fail(
+                    "%s didn't answer. Check the address, and that the host is waiting with its "
+                    "port forwarded.",
+                    options->joinAddress
+                );
+            }
+
             return false;
         }
 
-        if (enet_host_service(f_Host, &event, WAIT_SLICE_MS) <= 0) {
+        if (!PollNetLinks(WAIT_SLICE_MS, &event)) {
             continue;
         }
 
         switch (event.type) {
-            case ENET_EVENT_TYPE_CONNECT:
+            case NET_LINK_CONNECTED:
                 isConnected = true;
+                f_Links[0] = 0;
                 hello.as.hello.magic = NET_MAGIC;
                 hello.as.hello.version = NET_PROTOCOL_VERSION;
                 hello.as.hello.romChecksum = f_RomChecksum;
                 hello.as.hello.buildChecksum = f_BuildChecksum;
-                Send(f_Peers[0], &hello);
-                enet_host_flush(f_Host);
+                Send(0, &hello);
+                FlushNetLinks();
                 SDL_Log("Online: connected; waiting for the host to start");
                 break;
-            case ENET_EVENT_TYPE_RECEIVE: {
-                const bool isMessage = Receive(event.packet, &message);
-
-                enet_packet_destroy(event.packet);
-                if (!isMessage) {
+            case NET_LINK_RECEIVED:
+                if (!Receive(&event, &message)) {
                     break;
                 }
 
@@ -706,12 +772,28 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
                 }
 
                 break;
-            }
-            case ENET_EVENT_TYPE_DISCONNECT:
-                Fail("The host closed the connection.");
-                f_Peers[0] = NULL;
+            case NET_LINK_REFUSED:
+                Fail("Can't join, as %s.", DescribeRelayRefusal(event.refusal));
                 return false;
-            case ENET_EVENT_TYPE_NONE:
+            case NET_LINK_CLOSED:
+                f_Links[0] = -1;
+                if (!isConnected && isRelay) {
+                    Fail("The relay server %s didn't answer.", options->relayAddress);
+                }
+                else if (!isConnected) {
+                    Fail(
+                        "%s didn't answer. Check the address, and that the host is waiting with "
+                        "its port forwarded.",
+                        options->joinAddress
+                    );
+                }
+                else {
+                    Fail("The host closed the connection.");
+                }
+
+                return false;
+            case NET_LINK_ROOM_OPENED:
+            case NET_LINK_RELAY_LOST:
                 break;
         }
     }
@@ -721,11 +803,6 @@ bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
     bool isStarted;
 
     f_Problem[0] = '\0';
-    if (enet_initialize() != 0) {
-        Fail("Can't start the network.");
-        return false;
-    }
-
     f_Lock = SDL_CreateMutex();
     f_Save = SDL_malloc(NET_SAVE_SIZE_MAX);
     if (f_Lock == NULL || f_Save == NULL) {
@@ -733,17 +810,24 @@ bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
         f_Lock = NULL;
         SDL_free(f_Save);
         f_Save = NULL;
-        enet_deinitialize();
         return false;
     }
 
+    if (!StartNetLinks()) {
+        Fail("Can't start the network.");
+        StopNetplay();
+        return false;
+    }
+
+    f_HasLinks = true;
     f_RomChecksum = options->romChecksum;
     f_BuildChecksum = options->buildChecksum;
     f_SaveSize = 0;
-
-    SDL_zeroa(f_Peers);
+    ClearLinks();
     f_IsHost = false;
-    isStarted = (options->joinAddress != NULL) ? Join(options, shouldStop) : Host(options, shouldStop);
+    isStarted = (options->joinAddress != NULL || options->roomCode != NULL)
+        ? Join(options, shouldStop)
+        : Host(options, shouldStop);
     if (!isStarted) {
         StopNetplay();
     }
@@ -752,48 +836,12 @@ bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
 }
 
 void StopNetplay(void) {
-    int i;
-
-    if (f_Host != NULL) {
-        Uint64 deadline = SDL_GetTicks() + DISCONNECT_TIMEOUT_MS;
-        bool isAnyConnected = false;
-
-        for (i = 0; i < NET_PLAYER_MAX; i++) {
-            if (f_Peers[i] != NULL) {
-                enet_peer_disconnect_later(f_Peers[i], 0);
-                isAnyConnected = true;
-            }
-        }
-
-        // Lets the others hear of it, rather than wait to time out
-        while (isAnyConnected && SDL_GetTicks() < deadline) {
-            ENetEvent event;
-
-            if (enet_host_service(f_Host, &event, WAIT_SLICE_MS) > 0) {
-                if (event.type == ENET_EVENT_TYPE_RECEIVE) {
-                    enet_packet_destroy(event.packet);
-                }
-                else if (event.type == ENET_EVENT_TYPE_DISCONNECT) {
-                    const int playerIndex = FindPeerPlayer(event.peer);
-
-                    if (playerIndex >= 0) {
-                        f_Peers[playerIndex] = NULL;
-                    }
-                }
-            }
-
-            isAnyConnected = false;
-            for (i = 0; i < NET_PLAYER_MAX; i++) {
-                isAnyConnected = isAnyConnected || f_Peers[i] != NULL;
-            }
-        }
-
-        enet_host_destroy(f_Host);
-        f_Host = NULL;
-        enet_deinitialize();
+    if (f_HasLinks) {
+        StopNetLinks();
+        f_HasLinks = false;
     }
 
-    SDL_zeroa(f_Peers);
+    ClearLinks();
     f_IsActive = false;
     SDL_free(f_Save);
     f_Save = NULL;

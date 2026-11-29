@@ -49,6 +49,7 @@
 #include "port/kmc.h"
 #include "port/os_host.h"
 #include "presenter.h"
+#include "relay_protocol.h"
 #include "settings_menu.h"
 #include "color_images.h"
 #include "rcp.h"
@@ -1241,12 +1242,21 @@ static bool AwaitNetplayFrame(void) {
             case NETPLAY_FRAME_LOST: {
                 char text[128];
 
-                (void)SDL_snprintf(
-                    text,
-                    sizeof(text),
-                    "Player %d has left the online game, so it can't go on.",
-                    FindMissingNetplayPlayer(frame) + 1
-                );
+                if (HasNetplayLostRelay()) {
+                    SDL_strlcpy(
+                        text,
+                        "The connection to the relay server was lost, so the online game can't go on.",
+                        sizeof(text)
+                    );
+                }
+                else {
+                    (void)SDL_snprintf(
+                        text,
+                        sizeof(text),
+                        "Player %d has left the online game, so it can't go on.",
+                        FindMissingNetplayPlayer(frame) + 1
+                    );
+                }
                 ShowOnlineProblem(text);
                 return false;
             }
@@ -1294,10 +1304,39 @@ static uint32_t ChecksumBuild(void) {
 // Hosts or joins as the options say, if they do, and waits for every
 // player; then the game plays the session's controllers, from the host's
 // save. A guest's own save stays as it was. Gives false if it can't.
+// The relay server that the game uses unless --relay names another, which
+// the build can give; empty for none
+#ifndef MG64_DEFAULT_RELAY
+#define MG64_DEFAULT_RELAY ""
+#endif
+
+// Shows the room's code for the host to give the others: in the window's
+// title, while the window waits, and on the clipboard, to paste into a chat
+static void ShowRoomCode(const char *code) {
+    char title[64];
+
+    (void)SDL_snprintf(title, sizeof(title), "%s - room code %s (copied)", WINDOW_TITLE, code);
+    if (f_Window != NULL) {
+        (void)SDL_SetWindowTitle(f_Window, title);
+    }
+
+    (void)SDL_SetClipboardText(code);
+}
+
+static void ShowOnlineStartProblem(const char *problem) {
+    SDL_Log("Online: %s", problem);
+    if (f_Window != NULL) {
+        (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, problem, f_Window);
+    }
+}
+
 static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t romSize) {
+    const bool isRelayed = options->isRoomHosted || options->roomCode != NULL;
+    char roomCode[RELAY_CODE_LENGTH + 1];
     NetplayOptions netplay = {
         .joinAddress = options->joinAddress,
         .port = (uint16_t)options->hostPort,
+        .showRoomCode = ShowRoomCode,
         .playerCount = options->playerCount,
         .inputDelay = options->inputDelay,
         .romChecksum = ComputeRomChecksum(rom, romSize),
@@ -1309,8 +1348,34 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
     uint32_t sharedSize;
     bool isStarted;
 
-    if (!options->isHosting && options->joinAddress == NULL) {
+    if (!options->isHosting && options->joinAddress == NULL && options->roomCode == NULL) {
         return true;
+    }
+
+    if (isRelayed) {
+        netplay.relayAddress = (options->relayAddress != NULL) ? options->relayAddress : MG64_DEFAULT_RELAY;
+        if (netplay.relayAddress[0] == '\0') {
+            ShowOnlineStartProblem("This build has no relay server. Give one with --relay ADDRESS.");
+            return false;
+        }
+    }
+
+    if (options->roomCode != NULL) {
+        if (!NormalizeRelayCode(options->roomCode, roomCode)) {
+            char problem[128];
+
+            (void)SDL_snprintf(
+                problem,
+                sizeof(problem),
+                "%s isn't a room code. A code is %d letters, such as BCDFG.",
+                options->roomCode,
+                RELAY_CODE_LENGTH
+            );
+            ShowOnlineStartProblem(problem);
+            return false;
+        }
+
+        netplay.roomCode = roomCode;
     }
 
     if (options->isHosting) {
@@ -1330,7 +1395,16 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
             (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, problem, f_Window);
         }
 
+        // The title may show a room's code, which is gone
+        if (f_Window != NULL) {
+            (void)SDL_SetWindowTitle(f_Window, WINDOW_TITLE);
+        }
+
         return false;
+    }
+
+    if (f_Window != NULL) {
+        (void)SDL_SetWindowTitle(f_Window, WINDOW_TITLE);
     }
 
     if (!options->isHosting) {

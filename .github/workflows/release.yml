@@ -1,5 +1,6 @@
-# Builds the Windows zip that players download, and attaches it to a GitHub
-# release, for each tag that starts with v, such as v0.1.0. A tag with a
+# Builds the Windows zip that players download, and the relay server's
+# program for Linux servers and its systemd service, and attaches them to a GitHub release, for each
+# tag that starts with v, such as v0.1.0. A tag with a
 # hyphen, such as v0.2.0-test1, makes a prerelease, for builds to test with
 # friends before calling one done. The zip holds no file from the ROM, which
 # each player brings.
@@ -15,8 +16,34 @@ permissions:
   contents: write
 
 jobs:
+  # The relay server, linked statically with musl's C library on Alpine, so
+  # that it runs on any 64-bit x86 Linux without anything installed
+  relay:
+    name: Relay server for Linux
+    runs-on: ubuntu-26.04
+    container: alpine:latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the build's tools
+        run: apk add --no-cache build-base cmake ninja
+
+      - name: Build the relay server
+        run: |
+          cmake -S port/relay -B build/relay -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DMG64_RELAY_STATIC=ON
+          cmake --build build/relay
+          strip build/relay/mariogolf64-relay
+          cp build/relay/mariogolf64-relay mariogolf64-relay-linux-x86_64
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relay
+          path: mariogolf64-relay-linux-x86_64
+
   windows:
-    name: Windows zip
+    name: Windows zip, and the release
+    needs: relay
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -27,14 +54,26 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build glslang-tools pkg-config python3 mingw-w64
 
+      # The relay server's address, from the repository's MG64_RELAY
+      # variable, for room codes; without one, players connect straight
+      # to the host (see port/relay/README.md)
       - name: Build the zip
+        env:
+          MG64_RELAY: ${{ vars.MG64_RELAY }}
         run: |
-          cmake --preset windows-mingw
+          cmake --preset windows-mingw "-DMG64_DEFAULT_RELAY=${MG64_RELAY}"
           cmake --build --preset windows-mingw --target mg64_windows_zip
           mv build/pc/windows-mingw/mariogolf64-windows.zip \
-            "mariogolf64-windows-${GITHUB_REF_NAME}.zip"
+            "mariogolf64-windows-${GITHUB_REF_NAME}.zip" \
+            "mariogolf64-relay-linux-x86_64" \
+            port/relay/mariogolf64-relay.service
 
-      - name: Attach it to the release
+      - name: Wait for the relay server's program
+        uses: actions/download-artifact@v5
+        with:
+          name: relay
+
+      - name: Attach them to the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -45,4 +84,6 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" $prerelease \
             --title "mariogolf64 ${GITHUB_REF_NAME}" \
             --generate-notes \
-            "mariogolf64-windows-${GITHUB_REF_NAME}.zip"
+            "mariogolf64-windows-${GITHUB_REF_NAME}.zip" \
+            "mariogolf64-relay-linux-x86_64" \
+            port/relay/mariogolf64-relay.service

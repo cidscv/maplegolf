@@ -338,6 +338,11 @@ mg64_add_port_test(net_protocol_test
     LIBRARIES mg64_net_protocol
 )
 
+mg64_add_port_test(relay_protocol_test
+    SOURCES relay_protocol_test.c
+    LIBRARIES mg64_relay_protocol
+)
+
 mg64_add_port_test(vadpcm_test
     SOURCES vadpcm_test.c
     LIBRARIES mg64_synth

@@ -1,7 +1,7 @@
 /*
  * Online play's messages, as they go over the network: each a type byte and
- * fixed fields, in little-endian order. The relay server will read them too,
- * so this knows nothing of the game.
+ * fixed fields, in little-endian order. Through a relay server, they go
+ * inside the relay's own messages (see relay_protocol.h), unread.
  *
  * A player joining says hello, with checksums of their ROM and their build;
  * the host, once everyone has, sends its save and starts the session,

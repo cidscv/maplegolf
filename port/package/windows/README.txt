@@ -34,17 +34,8 @@ Up to four players, each on their own computer, play one game together.
 Everyone needs this same build of the port and the same ROM; the game
 turns away anyone whose differ.
 
-The host:
-
- 1. Forwards UDP port 27064 on their router to their computer. How to do
-    it depends on the router: search for its model and "port forwarding".
- 2. Starts "Host an online game.bat", and says how many play.
- 3. Tells the others their public address, which a search for
-    "what is my IP" shows.
- 4. Lets the game through the Windows firewall, if Windows asks.
-
-Everyone else starts "Join an online game.bat" and types the host's
-address. The game starts when everyone has joined.
+@MG64_PACKAGE_ONLINE_STEPS@
+The game starts when everyone has joined.
 
 The game plays from the host's save; nobody else's save changes. Each
 player plays with their own controller or keyboard, as players 1 to 4 in

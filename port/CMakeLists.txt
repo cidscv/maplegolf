@@ -137,6 +137,8 @@ add_subdirectory(src)
 
 if(ANDROID)
     add_subdirectory(android)
+else()
+    add_subdirectory(relay)
 endif()
 
 # A cross build runs its tests through CMAKE_CROSSCOMPILING_EMULATOR, such
