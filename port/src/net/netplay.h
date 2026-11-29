@@ -86,6 +86,10 @@ void NoteNetplayState(long frame, const uint64_t *hashes, int count);
 // Where the games went their separate ways: the first frame found to differ,
 // the first player whose state differs from the host's, and a bit for each
 // hash that differs. Gives false if they haven't.
+// Why StartNetplay failed, as a sentence for the player; NULL if it didn't,
+// or if the player stopped it
+const char *GetNetplayProblem(void);
+
 bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences);
 
 #endif

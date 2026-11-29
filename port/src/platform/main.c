@@ -42,6 +42,7 @@
 #include "input_recorder.h"
 #include "input_script.h"
 #include "lockstep.h"
+#include "log_file.h"
 #include "netplay.h"
 #include "options.h"
 #include "port/nusys_host.h"
@@ -1322,6 +1323,13 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
     isStarted = StartNetplay(&netplay, PollQuitEvents);
     SDL_free(save);
     if (!isStarted) {
+        // Started from a shortcut, the player sees no log
+        const char *problem = GetNetplayProblem();
+
+        if (problem != NULL && f_Window != NULL) {
+            (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, problem, f_Window);
+        }
+
         return false;
     }
 
@@ -1639,8 +1647,16 @@ int main(int argc, char *argv[]) {
     long gameFrames;
     bool isFinished;
 
+    UseRedirectedLogOutput();
     if (!ParseOptions(argc, argv, &options)) {
         return EXIT_FAILURE;
+    }
+
+    // A headless run is a test's, whose log is its output; tests run many
+    // at once, which one file couldn't hold
+    if (!options.isHeadless && !options.isVersionShown && StartLogFile()) {
+        // The program has many ways out, and the file is closed on each
+        atexit(StopLogFile);
     }
 
     SDL_Log("mariogolf64 %s (%s)", g_PortVersion, g_PortRevision);

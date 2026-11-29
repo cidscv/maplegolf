@@ -69,6 +69,15 @@ if(ANDROID)
     add_library(mariogolf64 SHARED platform/main.c)
     set_target_properties(mariogolf64 PROPERTIES OUTPUT_NAME main LINKER_LANGUAGE CXX)
     target_link_options(mariogolf64 PRIVATE "LINKER:-Bsymbolic")
+elseif(WIN32)
+    # A program for Windows' desktop, which opens no console window; started
+    # from a console, SDL writes its log there. The resources give it its
+    # icon and version.
+    add_executable(mariogolf64 WIN32 platform/main.c platform/windows/mariogolf64.rc)
+    set_source_files_properties(platform/windows/mariogolf64.rc PROPERTIES
+        COMPILE_DEFINITIONS "MG64_VERSION_MAJOR=${PROJECT_VERSION_MAJOR};MG64_VERSION_MINOR=${PROJECT_VERSION_MINOR};MG64_VERSION_PATCH=${PROJECT_VERSION_PATCH}"
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/platform/windows/icon.ico"
+    )
 else()
     add_executable(mariogolf64 platform/main.c)
 endif()
@@ -89,5 +98,27 @@ target_link_libraries(mariogolf64 PRIVATE
     mg64_gu
     SDL3::SDL3
 )
+# The Windows build's zip, for players: the program, a readme, and
+# shortcuts that host and join online games. The text files get Windows'
+# line ends, which cmd needs of a batch file.
+if(WIN32)
+    set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/mariogolf64")
+    set(package_sources "${PROJECT_SOURCE_DIR}/port/package/windows")
+    foreach(file IN ITEMS "README.txt" "Host an online game.bat" "Join an online game.bat")
+        configure_file("${package_sources}/${file}" "${package_dir}/${file}" @ONLY NEWLINE_STYLE CRLF)
+    endforeach()
+    add_custom_target(mg64_windows_zip
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:mariogolf64>" "${package_dir}/"
+        # The debug information is most of the program's size, and players
+        # have no debugger; the symbols stay, for Wine's and Windows' reports
+        COMMAND "${CMAKE_STRIP}" --strip-debug "${package_dir}/$<TARGET_FILE_NAME:mariogolf64>"
+        COMMAND "${CMAKE_COMMAND}" -E tar cf "${CMAKE_BINARY_DIR}/mariogolf64-windows.zip" --format=zip mariogolf64
+        WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/package"
+        DEPENDS mariogolf64
+        BYPRODUCTS "${CMAKE_BINARY_DIR}/mariogolf64-windows.zip"
+        COMMENT "Packing the Windows zip"
+        VERBATIM
+    )
+endif()
 include(OverlaySections)
 mg64_gather_overlay_variables(TARGET mariogolf64 OVERLAYS ${MG64_OVERLAY_NAMES})

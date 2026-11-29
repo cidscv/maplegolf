@@ -57,6 +57,20 @@ system, run `cmake --list-presets`.
 in one step, for every preset but `android-arm64`, which has no tests. To configure and build without the tests, run
 `cmake --preset PRESET` and then `cmake --build --preset PRESET`.
 
+### Build for Windows
+
+The `windows-mingw` preset cross-compiles the Windows build on Linux. Its
+`.exe` needs only Windows' own DLLs: MinGW's runtimes are linked into it.
+It opens no console window; started from a console, it writes its log
+there. To pack the zip that players unzip and play from, with a readme
+and shortcuts that host and join online games, from `package/windows/`:
+
+```sh
+cmake --build --preset windows-mingw --target mg64_windows_zip
+```
+
+The zip is `build/pc/windows-mingw/mariogolf64-windows.zip`.
+
 ### Build for Android
 
 The `android-arm64` preset builds the app for 64-bit Arm devices with
@@ -111,7 +125,9 @@ finds none, it asks for the ROM with the system's file dialog, and keeps a
 copy in your data folder for the next start. The ROM can be in any byte
 order: `.z64`, `.v64`, or `.n64`.
 
-Your data folder holds your save and your settings:
+Your data folder holds your save, your settings, and the log of the last
+two runs in a window, `mariogolf64.log` and `mariogolf64.previous.log`,
+which are what to send with a report:
 
 | System  | Data folder                                              |
 |---------|----------------------------------------------------------|
@@ -347,6 +363,7 @@ what it holds.
 | `src/menu/`     | The settings menu, drawn with Dear ImGui                           |
 | `src/net/`      | Online play: the session and its messages, over ENet               |
 | `src/game/`     | The game's data in the host's layout, and the state's hashes       |
+| `package/`      | What the Windows zip holds beside the program                      |
 | `android/`      | The Android app's Gradle project and manifest                      |
 | `tests/`        | Unit tests and fuzz targets, run by CTest                          |
 | `playthroughs/` | Recorded sessions, and the notes made while recording them         |

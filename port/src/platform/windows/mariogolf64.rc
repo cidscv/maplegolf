@@ -1,0 +1,35 @@
+// The Windows program's resources: its icon, which Explorer shows and SDL
+// gives the window, and its version, which Explorer shows in the file's
+// properties. icon.ico is made from icon.svg, as README.md says.
+
+#include <winver.h>
+
+#define MG64_TEXT(text) #text
+#define MG64_VERSION_TEXT(major, minor, patch) MG64_TEXT(major.minor.patch)
+#define MG64_VERSION_STRING \
+    MG64_VERSION_TEXT(MG64_VERSION_MAJOR, MG64_VERSION_MINOR, MG64_VERSION_PATCH)
+
+1 ICON "icon.ico"
+
+1 VERSIONINFO
+FILEVERSION MG64_VERSION_MAJOR, MG64_VERSION_MINOR, MG64_VERSION_PATCH, 0
+PRODUCTVERSION MG64_VERSION_MAJOR, MG64_VERSION_MINOR, MG64_VERSION_PATCH, 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Mario Golf (PC port)"
+            VALUE "ProductName", "mariogolf64"
+            VALUE "FileVersion", MG64_VERSION_STRING
+            VALUE "ProductVersion", MG64_VERSION_STRING
+            VALUE "OriginalFilename", "mariogolf64.exe"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

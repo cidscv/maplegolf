@@ -49,6 +49,9 @@ typedef struct StateCheck {
 static uint32_t f_RomChecksum;
 static uint32_t f_BuildChecksum;
 static uint8_t *f_Save; // NET_SAVE_SIZE_MAX bytes
+// Why the session couldn't start, for the player; empty if it could, or if
+// the player stopped it
+static char f_Problem[160];
 static uint32_t f_SaveSize;
 // The host's checks, the platform's thread's alone
 static StateCheck f_Checks[CHECK_SLOTS];
@@ -335,6 +338,10 @@ static void SendPendingChecks(void) {
     }
 }
 
+const char *GetNetplayProblem(void) {
+    return (f_Problem[0] != '\0') ? f_Problem : NULL;
+}
+
 bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences) {
     if (f_HasDesynced) {
         *frame = f_DesyncFrame;
@@ -528,27 +535,37 @@ static bool AwaitGuests(int playerCount, int inputDelay, bool (*shouldStop)(void
     return Begin(0, playerCount, inputDelay);
 }
 
+// Logs why the session can't start, and keeps it for GetNetplayProblem
+SDL_PRINTF_VARARG_FUNC(1) static void Fail(SDL_PRINTF_FORMAT_STRING const char *format, ...) {
+    va_list arguments;
+
+    va_start(arguments, format);
+    (void)SDL_vsnprintf(f_Problem, sizeof(f_Problem), format, arguments);
+    va_end(arguments);
+    SDL_Log("Online: %s", f_Problem);
+}
+
 static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
     ENetAddress address = {.host = ENET_HOST_ANY, .port = options->port};
 
     if (options->playerCount < 1 || options->playerCount > NET_PLAYER_MAX) {
-        SDL_Log("Online: a session has 1 to %d players", NET_PLAYER_MAX);
+        Fail("A session has 1 to %d players.", NET_PLAYER_MAX);
         return false;
     }
 
     if (options->inputDelay < 0 || options->inputDelay > NET_INPUT_DELAY_MAX) {
-        SDL_Log("Online: the input delay is 0 to %d frames", NET_INPUT_DELAY_MAX);
+        Fail("The input delay is 0 to %d frames.", NET_INPUT_DELAY_MAX);
         return false;
     }
 
     f_Host = enet_host_create(&address, NET_PLAYER_MAX, CHANNEL_COUNT, 0, 0);
     if (f_Host == NULL) {
-        SDL_Log("Online: can't listen on port %u; is it in use?", options->port);
+        Fail("Can't host on port %u. Is another program using it?", options->port);
         return false;
     }
 
     if (options->saveSize > NET_SAVE_SIZE_MAX) {
-        SDL_Log("Online: the save is too big to send");
+        Fail("The save is too big to send.");
         return false;
     }
 
@@ -598,24 +615,24 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
     bool hasSave = false;
 
     if (!ParseAddress(options->joinAddress, options->port, name, sizeof(name), &address.port)) {
-        SDL_Log("Online: can't read the address %s", options->joinAddress);
+        Fail("Can't read the address %s.", options->joinAddress);
         return false;
     }
 
     if (enet_address_set_host(&address, name) != 0) {
-        SDL_Log("Online: can't find %s", name);
+        Fail("Can't find %s. Check the address.", name);
         return false;
     }
 
     f_Host = enet_host_create(NULL, 1, CHANNEL_COUNT, 0, 0);
     if (f_Host == NULL) {
-        SDL_Log("Online: can't open a connection");
+        Fail("Can't open a connection.");
         return false;
     }
 
     f_Peers[0] = enet_host_connect(f_Host, &address, CHANNEL_COUNT, 0);
     if (f_Peers[0] == NULL) {
-        SDL_Log("Online: can't connect to %s", options->joinAddress);
+        Fail("Can't connect to %s.", options->joinAddress);
         return false;
     }
 
@@ -630,7 +647,11 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
         }
 
         if (!isConnected && SDL_GetTicks() > deadline) {
-            SDL_Log("Online: %s didn't answer", options->joinAddress);
+            Fail(
+                "%s didn't answer. Check the address, and that the host is waiting with its "
+                "port forwarded.",
+                options->joinAddress
+            );
             return false;
         }
 
@@ -658,8 +679,8 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
                 }
 
                 if (message.type == NET_MESSAGE_REFUSE) {
-                    SDL_Log(
-                        "Online: the host refused to let this game join, as %s",
+                    Fail(
+                        "The host refused to let this game join, as %s.",
                         DescribeNetRefusal(message.as.refuse.reason)
                     );
                     return false;
@@ -687,7 +708,7 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
                 break;
             }
             case ENET_EVENT_TYPE_DISCONNECT:
-                SDL_Log("Online: the host closed the connection");
+                Fail("The host closed the connection.");
                 f_Peers[0] = NULL;
                 return false;
             case ENET_EVENT_TYPE_NONE:
@@ -699,8 +720,9 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
 bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
     bool isStarted;
 
+    f_Problem[0] = '\0';
     if (enet_initialize() != 0) {
-        SDL_Log("Online: can't start the network");
+        Fail("Can't start the network.");
         return false;
     }
 
