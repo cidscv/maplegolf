@@ -8,6 +8,12 @@
 option(MG64_KMC_SEMANTICS "Give the game's undefined behavior KMC GCC's meaning" ON)
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+# MinGW's GCC links its own runtimes, libgcc, libstdc++ and winpthreads,
+# as DLLs that Windows doesn't have. Linking statically puts them in each
+# program, so that the .exe runs alone; Windows' own DLLs stay DLLs.
+if(MINGW)
+    add_link_options(-static)
+endif()
 # Before any target, SDL's included, for the sanitizers to cover them all
 include(Sanitizers)
 include(GameSources)
