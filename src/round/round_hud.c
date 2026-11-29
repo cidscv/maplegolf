@@ -46,7 +46,6 @@
 #include "round/round_stats.h"
 #include "round/scoring.h"
 #include "round/turn.h"
-#include "screen/display_list.h"
 #include "save/save.h"
 #include "screen/display_list.h"
 #include "screen/screen.h"
@@ -1794,8 +1793,12 @@ static void NoteGridPointMove(s32 point, s32 x, s32 y, Boolean isShown) {
     s32 xMove = x - f_PcGridLastX[point];
     s32 yMove = y - f_PcGridLastY[point];
 
-    if (!isShown || !f_PcHasGridLast[point] || xMove > GRID_MOVE_CUT ||
-        xMove < -GRID_MOVE_CUT || yMove > GRID_MOVE_CUT || yMove < -GRID_MOVE_CUT) {
+    if (!isShown ||
+        !f_PcHasGridLast[point] ||
+        xMove > GRID_MOVE_CUT ||
+        xMove < -GRID_MOVE_CUT ||
+        yMove > GRID_MOVE_CUT ||
+        yMove < -GRID_MOVE_CUT) {
         xMove = 0;
         yMove = 0;
     }
@@ -1810,7 +1813,9 @@ static void NoteGridPointMove(s32 point, s32 x, s32 y, Boolean isShown) {
 // Sets how far the grid's point moved, where it can't be told from where it
 // was last drawn
 static void SetGridPointMove(s32 point, s32 xMove, s32 yMove) {
-    if (xMove > GRID_MOVE_CUT || xMove < -GRID_MOVE_CUT || yMove > GRID_MOVE_CUT ||
+    if (xMove > GRID_MOVE_CUT ||
+        xMove < -GRID_MOVE_CUT ||
+        yMove > GRID_MOVE_CUT ||
         yMove < -GRID_MOVE_CUT) {
         xMove = 0;
         yMove = 0;
@@ -2060,7 +2065,9 @@ void DrawGreenGrid(Gfx **displayListHead, CameraMatrices *matrices) {
                 );
                 // When the scroll wraps, a scrolled row's line is the next
                 // one along, which was a scroll step further on
-                if (f_GreenGridScroll > pcLastScroll && row != 0 && row != rowCount - 1 &&
+                if (f_GreenGridScroll > pcLastScroll &&
+                    row != 0 &&
+                    row != rowCount - 1 &&
                     !(f_GreenGridScroll < 0.0f && row == 1)) {
                     ScreenPoint before;
 
@@ -2493,8 +2500,12 @@ static void NoteTrailPointMove(s32 index, s32 pointIndex, Boolean isShown) {
     s32 xMove = x - f_PcTrailLastX[index];
     s32 yMove = y - f_PcTrailLastY[index];
 
-    if (!isShown || !f_PcHasTrailLast[index] || xMove > TRAIL_MOVE_CUT ||
-        xMove < -TRAIL_MOVE_CUT || yMove > TRAIL_MOVE_CUT || yMove < -TRAIL_MOVE_CUT) {
+    if (!isShown ||
+        !f_PcHasTrailLast[index] ||
+        xMove > TRAIL_MOVE_CUT ||
+        xMove < -TRAIL_MOVE_CUT ||
+        yMove > TRAIL_MOVE_CUT ||
+        yMove < -TRAIL_MOVE_CUT) {
         xMove = 0;
         yMove = 0;
     }

@@ -2632,8 +2632,11 @@ static void NoteSunMove(Gfx **gfx, s32 cameraIndex) {
     s32 xMove = x - f_PcLastSunX[cameraIndex];
     s32 yMove = y - f_PcLastSunY[cameraIndex];
 
-    if (!f_PcHasLastSun[cameraIndex] || xMove > SUN_MOVE_CUT || xMove < -SUN_MOVE_CUT ||
-        yMove > SUN_MOVE_CUT || yMove < -SUN_MOVE_CUT) {
+    if (!f_PcHasLastSun[cameraIndex] ||
+        xMove > SUN_MOVE_CUT ||
+        xMove < -SUN_MOVE_CUT ||
+        yMove > SUN_MOVE_CUT ||
+        yMove < -SUN_MOVE_CUT) {
         xMove = 0;
         yMove = 0;
     }
@@ -3047,8 +3050,11 @@ static void NoteBackdropMove(Gfx **gfx, s32 cameraIndex, s32 yawOffset, s32 stri
         yawMove += (s32)BACKDROP_YAW_TEXELS;
     }
 
-    if (!f_PcHasLastBackdrop[cameraIndex] || yawMove > BACKDROP_YAW_CUT ||
-        yawMove < -BACKDROP_YAW_CUT || yMove > BACKDROP_Y_CUT || yMove < -BACKDROP_Y_CUT) {
+    if (!f_PcHasLastBackdrop[cameraIndex] ||
+        yawMove > BACKDROP_YAW_CUT ||
+        yawMove < -BACKDROP_YAW_CUT ||
+        yMove > BACKDROP_Y_CUT ||
+        yMove < -BACKDROP_Y_CUT) {
         yawMove = 0;
         yMove = 0;
     }
@@ -4592,8 +4598,7 @@ static Mtx f_TurnAwayMatrices[MATRIX_BUFFER_COUNT];
 // as the margins, and their texture coordinates with them
 #    define TileExtraWidth(column) \
         (((column) == FRAME_TILE_COLUMN_COUNT - 1) ? WideScreenMargin() : 0)
-#    define TileLeftCoordinate(column) \
-        ((u16)(((column) == 0) ? -WideScreenMargin() * (1 << 5) : 0))
+#    define TileLeftCoordinate(column) ((u16)(((column) == 0) ? -WideScreenMargin() * (1 << 5) : 0))
 #endif
 
 void DrawTurnAwayAnimation(void);
@@ -4693,7 +4698,10 @@ void DrawTurnAwayAnimation(void) {
                     g_DisplayListHead++,
                     TileLowerLeft(row, column),
                     G_MWO_POINT_ST,
-                    TextureCoordinateWord(TileLeftCoordinate(column), TexelCoordinate(FRAME_TILE_ROWS))
+                    TextureCoordinateWord(
+                        TileLeftCoordinate(column),
+                        TexelCoordinate(FRAME_TILE_ROWS)
+                    )
                 );
 #else
                 gSPModifyVertex(g_DisplayListHead++, TileUpperLeft(row, column), G_MWO_POINT_ST, 0);

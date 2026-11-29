@@ -930,6 +930,7 @@ typedef struct PcLastPoint {
     s32 y;
     Boolean isSet;
 } PcLastPoint;
+
 s32 g_PcGolfBallView;
 static PcLastPoint f_PcLastBallPoints[CAMERA_COUNT][GOLF_BALL_COUNT];
 static PcLastPoint f_PcLastShadowPoints[CAMERA_COUNT][GOLF_BALL_COUNT];
@@ -940,8 +941,11 @@ static void NoteBallPointMove(Gfx **gfx, PcLastPoint *last, ScreenPoint *point) 
     s32 xMove = point->x - last->x;
     s32 yMove = point->y - last->y;
 
-    if (!last->isSet || xMove > BALL_MOVE_CUT || xMove < -BALL_MOVE_CUT ||
-        yMove > BALL_MOVE_CUT || yMove < -BALL_MOVE_CUT) {
+    if (!last->isSet ||
+        xMove > BALL_MOVE_CUT ||
+        xMove < -BALL_MOVE_CUT ||
+        yMove > BALL_MOVE_CUT ||
+        yMove < -BALL_MOVE_CUT) {
         xMove = 0;
         yMove = 0;
     }
@@ -1453,7 +1457,11 @@ void DrawGolfBalls(CameraMatrices *matrices UNUSED) {
                     gDPSetPrimColor(gfx++, 0, 0, 0, 0, 0, shade);
                     if (spriteKind < BALL_SPRITE_DOT_SHADOWED) {
 #ifdef TARGET_PC
-                        NoteBallPointMove(&gfx, &f_PcLastShadowPoints[g_PcGolfBallView][i], &shadowPoint);
+                        NoteBallPointMove(
+                            &gfx,
+                            &f_PcLastShadowPoints[g_PcGolfBallView][i],
+                            &shadowPoint
+                        );
 #endif
                         gDPPipeSync(gfx++);
                         gDPSetRenderMode(gfx++, G_RM_ZB_XLU_SURF, G_RM_ZB_XLU_SURF2);
