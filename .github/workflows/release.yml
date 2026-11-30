@@ -1,6 +1,7 @@
 # Builds the Windows zip that players download, and the relay server's
-# program for Linux servers and its systemd service, and attaches them to a GitHub release, for each
-# tag that starts with v, such as v0.1.0. A tag with a
+# program for Linux servers, and attaches them, with the relay's systemd
+# service, to a GitHub release, for each tag that starts with v, such as
+# v0.1.0. A tag with a
 # hyphen, such as v0.2.0-test1, makes a prerelease, for builds to test with
 # friends before calling one done. The zip holds no file from the ROM, which
 # each player brings.
@@ -64,9 +65,7 @@ jobs:
           cmake --preset windows-mingw "-DMG64_DEFAULT_RELAY=${MG64_RELAY}"
           cmake --build --preset windows-mingw --target mg64_windows_zip
           mv build/pc/windows-mingw/mariogolf64-windows.zip \
-            "mariogolf64-windows-${GITHUB_REF_NAME}.zip" \
-            "mariogolf64-relay-linux-x86_64" \
-            port/relay/mariogolf64-relay.service
+            "mariogolf64-windows-${GITHUB_REF_NAME}.zip"
 
       - name: Wait for the relay server's program
         uses: actions/download-artifact@v5
