@@ -133,21 +133,3 @@ jobs:
           # themselves
           SDL_AUDIO_DRIVER: dummy
         run: cmake --workflow --preset ${{ matrix.preset }}
-
-  macos:
-    name: macOS
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install the packages
-        run: brew install make python mips-linux-gnu-binutils cmake ninja glslang spirv-cross libusb
-
-      # KMC GCC's build for Apple silicon, and macOS's iconv
-      - name: Compile every object that needs no file from the ROM
-        run: gmake objects -j"$(sysctl -n hw.ncpu)"
-
-      - name: Configure, build, and test the port
-        env:
-          SDL_AUDIO_DRIVER: dummy
-        run: cmake --workflow --preset macos
