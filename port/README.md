@@ -213,8 +213,13 @@ Then reconnect the adapter.
 ### Play online (early test)
 
 Online play is being built. Everyone starts the game from boot together.
-The settings menu can't open during an online game, and the game doesn't
-pause when its window loses the focus.
+The game doesn't pause when its window loses the focus. The settings menu
+opens over the game, which goes on, and the player's controller sends
+nothing while it's open; settings that would change the game's play are
+locked. Its Leave game and Quit end the game for everyone, so they ask
+first. Once an online game ends, by a player leaving, the relay going, or
+the games going out of step, each window says why and goes back to the
+main menu.
 
 Players meet in one of two ways. Through a relay server, which
 [`relay/README.md`](relay/README.md) sets up, the host makes a room and
@@ -229,7 +234,8 @@ the `[online]` settings for next time:
 
 - **Relay server**: the relay's `name` or `name:port`; empty for the one
   that the build was configured with, `-DMG64_DEFAULT_RELAY=RELAY[:PORT]`,
-  if any, which the field suggests.
+  `relay.norlandit.ca` unless configured otherwise, which the field
+  suggests.
 - **Host a game** makes a room on the relay and opens the lobby, which
   shows the room's code, with **Copy**, and who has joined. The host
   chooses **Start the game** once at least one other player is there; up
@@ -280,7 +286,9 @@ plays the port of their player number. Each controller reaches the game
 the input delay after it's read, 3 frames by default (a tenth of a
 second), so that it has time to reach the other players; the host sets it
 for everyone, with `--input-delay` or on the Multiplayer page. Each game waits for every player's controller before it
-plays a frame, and stops if a player it waits for leaves.
+plays a frame, and stops if a player it waits for leaves. A host gives
+the relay 10 seconds to make its room, and a guest gives the relay or the
+host 10 seconds to answer.
 
 Every player needs the same build of the port and the same ROM: the host
 turns away a player whose differ. Everyone plays on the host's save, which

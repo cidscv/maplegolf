@@ -7,7 +7,7 @@
 // The frames of controllers kept, from the game's next onwards: more than any
 // player can be ahead, which is twice the input delay at most
 #define RING_FRAMES 256
-// How long a join waits for the host to answer
+// How long a join waits for the host to answer, and a host for the relay
 #define CONNECT_TIMEOUT_MS 10000
 // The checks of the games' states that the host keeps open at once, and
 // those that the game's thread may note before the platform's sends them
@@ -549,7 +549,13 @@ static bool HandleGatheringEvent(
 
             break;
         case NET_LINK_RELAY_LOST:
-            Fail("Lost the connection to the relay server.");
+            if (lobby->isOpen) {
+                Fail("Lost the connection to the relay server.");
+            }
+            else {
+                Fail("The relay server %s didn't answer.", options->relayAddress);
+            }
+
             return false;
         case NET_LINK_CLOSED:
             // A player who leaves before the start gives up their place
@@ -580,6 +586,7 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
         .playerCount = 1,
         .playerIndex = 0,
     };
+    const Uint64 deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
 
     if (lobby.isOpen && !options->isStartChosen) {
         SDL_Log("Online: waiting for %d more players", options->playerCount - lobby.playerCount);
@@ -595,6 +602,12 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
 
         if (answer == NETPLAY_WAIT_START && options->isStartChosen && lobby.playerCount > 1) {
             break;
+        }
+
+        // The relay makes the room at once, if it's there
+        if (!lobby.isOpen && SDL_GetTicks() > deadline) {
+            Fail("The relay server %s didn't answer.", options->relayAddress);
+            return false;
         }
 
         if (PollNetLinks(options->waitMs, &event)) {

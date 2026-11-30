@@ -42,8 +42,10 @@ trades a little lag on each press for smoother play over long distances.
 
 The game plays from the host's save; nobody else's save changes. Each
 player plays with their own controller or keyboard, as players 1 to 4 in
-the order they joined. The settings can't be opened during an online
-game.
+the order they joined. The settings open over the game, which goes on
+without you meanwhile; Leave game and Quit there end the game for
+everyone, so they ask first. When an online game ends, the game goes back
+to the main menu.
 
 If the games go out of step, every game stops and says where. That's a
 bug: please send mariogolf64.log, from the folder above, from every

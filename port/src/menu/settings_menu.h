@@ -91,6 +91,11 @@ typedef enum SettingsMenuRequest {
 // Shows buttons to quit the game, which the menu has once the game runs
 void SetSettingsMenuQuitButtons(bool isShown);
 
+// Online, the game goes on while the menu is open: the menu says so, locks
+// the settings that change the game's play, and asks the player to confirm
+// leaving, which ends the game for everyone
+void SetSettingsMenuOnline(bool isOnline);
+
 // What the player asked for since the last call, once
 SettingsMenuRequest TakeSettingsMenuRequest(void);
 

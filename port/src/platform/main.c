@@ -828,12 +828,6 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
 static void OpenMenu(void) {
     MenuSettings current;
 
-    // The menu pauses the game, which online play can't
-    if (IsNetplayActive()) {
-        SDL_Log("The settings menu can't open during online play yet");
-        return;
-    }
-
     DescribeSettings(&f_Config, &current);
     OpenSettingsMenu(&current);
 }
@@ -1121,16 +1115,11 @@ static void RunMenuFrame(void) {
     }
 }
 
-static void RunSettingsMenu(void) {
-    SDL_Log("Paused at game frame %ld for the settings menu", CountGameFrames());
-    while (!f_IsQuitting && IsSettingsMenuOpen()) {
-        RunMenuFrame();
-    }
-
-    StoreChangedSettings();
+// Quits, or quits to the main menu, as the settings menu asked as it closed
+static void HandleSettingsMenuRequest(void) {
     switch (TakeSettingsMenuRequest()) {
         case SETTINGS_MENU_REQUEST_MAIN_MENU:
-            SDL_Log("Quitting to the main menu");
+            SDL_Log(IsNetplayActive() ? "Leaving the online game" : "Quitting to the main menu");
             f_IsRestarting = true;
             f_IsQuitting = true;
             break;
@@ -1140,13 +1129,54 @@ static void RunSettingsMenu(void) {
         case SETTINGS_MENU_REQUEST_NONE:
             break;
     }
+}
 
+static void RunSettingsMenu(void) {
+    SDL_Log("Paused at game frame %ld for the settings menu", CountGameFrames());
+    while (!f_IsQuitting && IsSettingsMenuOpen()) {
+        RunMenuFrame();
+    }
+
+    StoreChangedSettings();
+    HandleSettingsMenuRequest();
     HoldBackHeldInputs();
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
 }
 
 static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t romSize);
 static void DescribeOnlineSettings(MainMenuOnline *online);
+
+// Whether the settings menu was open at the last ServeMenuWhilePlaying
+static bool f_WasMenuOpen;
+
+// Online, the settings menu opens over the game, which goes on: applies
+// what it changes as it changes, and once it closes, saves the settings
+// and does what it asked
+static void ServeMenuWhilePlaying(void) {
+    const bool isOpen = IsSettingsMenuOpen();
+    MenuSettings settings;
+
+    if (isOpen && !f_WasMenuOpen) {
+        SDL_Log(
+            "Opened the settings menu at game frame %ld; the online game goes on",
+            CountGameFrames()
+        );
+    }
+
+    if (TakeSettingsMenuChanges(&settings)) {
+        ApplyMenuSettings(&settings);
+        f_AreMenuSettingsChanged = true;
+    }
+
+    if (!isOpen && f_WasMenuOpen) {
+        StoreChangedSettings();
+        HandleSettingsMenuRequest();
+        HoldBackHeldInputs();
+        SDL_Log("Closed the settings menu at game frame %ld", CountGameFrames());
+    }
+
+    f_WasMenuOpen = isOpen;
+}
 
 // Shows the main menu, before the game starts, until the player chooses to
 // play, alone or online, or to quit; false to quit. Without ImGui, there's
@@ -1373,6 +1403,11 @@ static void TakeLocalNetPad(long frame, NetPad *pad) {
     OSContPad contPad;
 
     TakeFirstPortPad(frame, &contPad);
+    // The game goes on under the settings menu, without the player's input
+    if (IsSettingsMenuOpen()) {
+        SDL_zero(contPad);
+    }
+
     pad->buttons = contPad.button;
     pad->stickX = contPad.stick_x;
     pad->stickY = contPad.stick_y;
@@ -1502,11 +1537,17 @@ static void ShowRoomCode(const char *code) {
     (void)SDL_SetClipboardText(code);
 }
 
-static void ShowOnlineStartProblem(const char *problem) {
-    SDL_Log("Online: %s", problem);
+// Shows why online play can't start in a box: started from a shortcut,
+// the player sees no log
+static void ShowOnlineStartProblemBox(const char *problem) {
     if (f_Window != NULL) {
         (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, problem, f_Window);
     }
+}
+
+static void ShowOnlineStartProblem(const char *problem) {
+    SDL_Log("Online: %s", problem);
+    ShowOnlineStartProblemBox(problem);
 }
 
 // Started from the command line, the session waits with no menu, and the
@@ -1616,9 +1657,9 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
         (void)SDL_SetWindowTitle(f_Window, WINDOW_TITLE);
     }
 
+    // Netplay has logged its problem
     if (!isStarted && GetNetplayProblem() != NULL) {
-        // Started from a shortcut, the player sees no log
-        ShowOnlineStartProblem(GetNetplayProblem());
+        ShowOnlineStartProblemBox(GetNetplayProblem());
     }
 
     return isStarted;
@@ -1781,7 +1822,10 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
             HandleEvent(&event);
         }
 
-        if (!isLockstep && IsSettingsMenuOpen()) {
+        if (IsNetplayActive()) {
+            ServeMenuWhilePlaying();
+        }
+        else if (!isLockstep && IsSettingsMenuOpen()) {
             RunSettingsMenu();
             next = SDL_GetTicksNS();
             StartStallWatch(&stallWatch, next, CountGameFrames());
@@ -1802,6 +1846,13 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         }
 
         if (IsNetplayActive() && !AwaitNetplayFrame()) {
+            // Once the online game ends, a window goes back to the main
+            // menu, unless the player quit
+            if (!isLockstep && !f_IsQuitting) {
+                SDL_Log("Going back to the main menu");
+                f_IsRestarting = true;
+            }
+
             break;
         }
 
@@ -2149,7 +2200,6 @@ int main(int argc, char *argv[]) {
         return EXIT_SUCCESS;
     }
 
-    SetSettingsMenuQuitButtons(true);
     if (!StartOnlinePlay(&options, rom, romSize)) {
         (void)CloseInputRecorder(f_Recorder);
         StopStateLog();
@@ -2159,6 +2209,8 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
+    SetSettingsMenuQuitButtons(true);
+    SetSettingsMenuOnline(IsNetplayActive());
     PcInsertCartridge(rom, romSize);
     FillGameRomArrays();
     PcInitOs();

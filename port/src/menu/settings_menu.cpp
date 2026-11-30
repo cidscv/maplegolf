@@ -2,12 +2,11 @@
 
 #include "settings_menu.h"
 
-#include "main_menu.h"
-#include "menu_internal.h"
-
 #include "imgui.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlgpu3.h"
+#include "main_menu.h"
+#include "menu_internal.h"
 // For SetFocusID, which puts the cursor on a tab
 #include "imgui_internal.h"
 
@@ -27,8 +26,15 @@ struct Menu {
     bool isOpen;
     bool hasChanges;
     bool hasQuitButtons; // Once the game runs
+    // During an online game, which goes on while the menu is open, and
+    // which the settings that change the game's play can't change
+    bool isOnline;
     bool isFocusDue; // To put the controller's cursor on the first tab
     SettingsMenuRequest request;
+    // Online, the quit that waits for the player to confirm it, as it ends
+    // the game for everyone; or NONE
+    SettingsMenuRequest unconfirmedRequest;
+    bool isConfirmFocusDue; // To put the cursor on the confirmation's Stay
     MenuSettings settings;
     MenuBindings defaultBindings;
     // The control that the next key, button or push binds, or -1
@@ -170,7 +176,6 @@ void LayOutVideo(MenuSettings *settings) {
         isChanged = true;
     }
 
-
     BeginRow("Aspect ratio");
     isChanged |= ChooseFrom("##aspect", ASPECTS, &settings->aspect, "Other");
 
@@ -211,7 +216,13 @@ void LayOutGeneral(MenuSettings *settings) {
     }
 
     BeginRow("Pause when the window loses focus");
+    ImGui::BeginDisabled(f_Menu.isOnline);
     f_Menu.hasChanges |= ImGui::Checkbox("##pause", &settings->pausesWhenUnfocused);
+    ImGui::EndDisabled();
+    if (f_Menu.isOnline) {
+        ImGui::SetItemTooltip("An online game never pauses");
+    }
+
     ImGui::EndTable();
 }
 
@@ -401,7 +412,11 @@ void LayOutControls(MenuSettings *settings) {
         "button or push of a stick or trigger; Escape cancels."
     );
     ImGui::Spacing();
-    if (ImGui::BeginTable("controls", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+    if (ImGui::BeginTable(
+            "controls",
+            3,
+            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg
+        )) {
         ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.22f);
         ImGui::TableSetupColumn("Bound to", ImGuiTableColumnFlags_WidthStretch, 0.58f);
         ImGui::TableSetupColumn("Change", ImGuiTableColumnFlags_WidthStretch, 0.2f);
@@ -420,7 +435,8 @@ void LayOutControls(MenuSettings *settings) {
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press a key or button...");
             }
             else {
-                for (i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE; i++) {
+                for (i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE;
+                    i++) {
                     char name[64];
 
                     NameSource(sources[i], name, sizeof(name));
@@ -456,10 +472,7 @@ void LayOutControls(MenuSettings *settings) {
         BeginRow("Stick dead zone");
         // The dead zone stays short of the stick's full throw
         if (ImGui::SliderInt("##dead zone", &deadZone, 0, 50, "%d%%")) {
-            bindings->deadZone = SDL_min(
-                (deadZone * MENU_AXIS_MAX) / 100,
-                bindings->fullThrow - 1
-            );
+            bindings->deadZone = SDL_min((deadZone * MENU_AXIS_MAX) / 100, bindings->fullThrow - 1);
             f_Menu.hasChanges = true;
         }
 
@@ -488,6 +501,48 @@ void SizeStyle(uint32_t height) {
     style.ScaleAllSizes(scale);
     style.FontScaleMain = scale;
     f_Menu.scale = scale;
+}
+
+// Asks the program to quit, back to the main menu or altogether; online,
+// once the player confirms it
+void Request(SettingsMenuRequest request) {
+    if (f_Menu.isOnline) {
+        f_Menu.unconfirmedRequest = request;
+        f_Menu.isConfirmFocusDue = true;
+        return;
+    }
+
+    f_Menu.request = request;
+    CloseSettingsMenu();
+}
+
+// Online, asks the player to confirm a quit, which ends the game for
+// everyone, with the cursor on Stay
+void LayOutConfirmation() {
+    const bool isLeaving = f_Menu.unconfirmedRequest == SETTINGS_MENU_REQUEST_MAIN_MENU;
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(
+        isLeaving ? "Leave? The online game ends for everyone." :
+                    "Quit? The online game ends for everyone."
+    );
+    ImGui::SameLine();
+    if (ImGui::Button(isLeaving ? "Leave" : "Quit##confirmed")) {
+        f_Menu.request = f_Menu.unconfirmedRequest;
+        f_Menu.unconfirmedRequest = SETTINGS_MENU_REQUEST_NONE;
+        CloseSettingsMenu();
+    }
+
+    ImGui::SameLine();
+    if (f_Menu.isConfirmFocusDue) {
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetNavCursorVisible(true);
+        f_Menu.isConfirmFocusDue = false;
+    }
+
+    if (ImGui::Button("Stay")) {
+        f_Menu.unconfirmedRequest = SETTINGS_MENU_REQUEST_NONE;
+    }
 }
 
 void LayOutMenu(uint32_t width, uint32_t height) {
@@ -556,16 +611,22 @@ void LayOutMenu(uint32_t width, uint32_t height) {
 
         ImGui::EndChild();
         ImGui::Separator();
-        if (f_Menu.hasQuitButtons) {
-            if (ImGui::Button("Quit to main menu")) {
-                f_Menu.request = SETTINGS_MENU_REQUEST_MAIN_MENU;
-                CloseSettingsMenu();
+        if (f_Menu.unconfirmedRequest != SETTINGS_MENU_REQUEST_NONE) {
+            LayOutConfirmation();
+        }
+        else if (f_Menu.hasQuitButtons) {
+            if (ImGui::Button(f_Menu.isOnline ? "Leave game" : "Quit to main menu")) {
+                Request(SETTINGS_MENU_REQUEST_MAIN_MENU);
             }
 
             ImGui::SameLine();
             if (ImGui::Button("Quit")) {
-                f_Menu.request = SETTINGS_MENU_REQUEST_QUIT;
-                CloseSettingsMenu();
+                Request(SETTINGS_MENU_REQUEST_QUIT);
+            }
+
+            if (f_Menu.isOnline) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("The game goes on while the menu is open");
             }
         }
         else {
@@ -654,6 +715,7 @@ void OpenSettingsMenu(const MenuSettings *current) {
     f_Menu.capturedControl = -1;
     f_Menu.settings = *current;
     f_Menu.hasChanges = false;
+    f_Menu.unconfirmedRequest = SETTINGS_MENU_REQUEST_NONE;
     f_Menu.isFocusDue = true;
     f_Menu.isOpen = true;
 }
@@ -677,7 +739,8 @@ void HandleSettingsMenuEvent(const SDL_Event *event) {
     }
 
     // F1 and Escape close it, as do a controller's Back and Start
-    if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat &&
+    if (event->type == SDL_EVENT_KEY_DOWN &&
+        !event->key.repeat &&
         (event->key.scancode == SDL_SCANCODE_F1 || event->key.scancode == SDL_SCANCODE_ESCAPE)) {
         CloseSettingsMenu();
         return;
@@ -742,6 +805,10 @@ void DrawSettingsMenu(
 
 void SetSettingsMenuQuitButtons(bool isShown) {
     f_Menu.hasQuitButtons = isShown;
+}
+
+void SetSettingsMenuOnline(bool isOnline) {
+    f_Menu.isOnline = isOnline;
 }
 
 SettingsMenuRequest TakeSettingsMenuRequest(void) {
