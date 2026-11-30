@@ -4,8 +4,9 @@
  * inside the relay's own messages (see relay_protocol.h), unread.
  *
  * A player joining says hello, with checksums of their ROM and their build;
- * the host, once everyone has, sends its save and starts the session,
- * telling each player their number. From then on, each player sends their
+ * the host tells everyone waiting who's there as players come and go, and
+ * once it chooses to start, sends its save and starts the session, telling
+ * each player their number. From then on, each player sends their
  * controller for each of the game's frames, and the host passes every
  * player's on to the others. Every so often, each player sends hashes of
  * the game's state at a frame, and the host, if they differ, tells everyone
@@ -22,7 +23,7 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 2
+#define NET_PROTOCOL_VERSION 3
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
@@ -40,6 +41,7 @@ typedef enum NetMessageType {
     NET_MESSAGE_SAVE = 5,
     NET_MESSAGE_STATE = 6,
     NET_MESSAGE_DESYNC = 7,
+    NET_MESSAGE_LOBBY = 8,
 } NetMessageType;
 
 typedef enum NetRefusal {
@@ -59,6 +61,7 @@ typedef struct NetPad {
 
 typedef struct NetMessage {
     NetMessageType type;
+
     union {
         struct {
             uint32_t magic;
@@ -66,34 +69,45 @@ typedef struct NetMessage {
             uint32_t romChecksum;
             uint32_t buildChecksum;
         } hello;
+
         struct {
             uint8_t playerIndex; // The receiver's
             uint8_t playerCount;
             uint8_t inputDelay;
         } start;
+
         struct {
             uint8_t playerIndex;
             uint32_t frame;
             NetPad pad;
         } input;
+
         struct {
             uint8_t reason; // A NetRefusal
         } refuse;
+
         struct {
             const uint8_t *bytes; // Into the packet, when decoded
             uint32_t size; // 0 for no save
         } save;
+
         struct {
             uint8_t playerIndex;
             uint32_t frame;
             uint8_t count;
             uint64_t hashes[NET_STATE_HASH_MAX]; // The whole state's first
         } state;
+
         struct {
             uint32_t frame;
             uint8_t playerIndex; // The first whose state differs from the host's
             uint16_t differences; // A bit for each hash that differs
         } desync;
+
+        struct {
+            uint8_t playerIndex; // The receiver's place while waiting
+            uint8_t playerCount; // Players waiting, the host included
+        } lobby;
     } as;
 } NetMessage;
 

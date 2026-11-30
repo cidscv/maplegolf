@@ -15,7 +15,7 @@
 #define PAD_PREFIX "pad:"
 
 typedef enum SettingKind {
-    SETTING_ROM_PATH,
+    SETTING_TEXT,
     SETTING_BOOL,
     SETTING_INT,
     SETTING_WINDOW_SIZE,
@@ -31,7 +31,7 @@ typedef struct Setting {
     SettingKind kind;
     size_t offset; // Of its field in Config, or its PadControl's number
     int min; // For SETTING_INT, its least and greatest values
-    int max;
+    int max; // For SETTING_TEXT, its field's size
     const char *comment; // Lines to explain it, or NULL
     // For SETTING_CHOICE, the names of its enum's values in order, then NULL
     const char *const *names;
@@ -118,10 +118,10 @@ SDL_COMPILE_TIME_ASSERT(fit_size, sizeof(FitChoice) == sizeof(int));
 static const Setting f_Settings[] = {
     {"game",
         "rom",
-        SETTING_ROM_PATH,
+        SETTING_TEXT,
         FIELD(romPath),
         0,
-        0,
+        CONFIG_PATH_SIZE,
         "The ROM to play when none is named on the command line; empty to look\n"
         "for baserom.us.z64 beside the program and in the current folder"},
     {"game",
@@ -215,6 +215,36 @@ static const Setting f_Settings[] = {
         "Where the window's top left goes, as x, y; empty to let the system\n"
         "place it"},
     {"audio", "volume", SETTING_INT, FIELD(volume), 0, CONFIG_VOLUME_MAX, "From 0, silent, to 100"},
+    {"online",
+        "relay",
+        SETTING_TEXT,
+        FIELD(relayAddress),
+        0,
+        CONFIG_ADDRESS_SIZE,
+        "The relay server that online games meet through, by a room's code, as\n"
+        "name or name:port; empty for the one the game was built with"},
+    {"online",
+        "address",
+        SETTING_TEXT,
+        FIELD(directAddress),
+        0,
+        CONFIG_ADDRESS_SIZE,
+        "The host's address last joined straight, without the relay"},
+    {"online",
+        "port",
+        SETTING_INT,
+        FIELD(directPort),
+        1,
+        65535,
+        "The UDP port that a host listens on when the others join it straight"},
+    {"online",
+        "input_delay",
+        SETTING_INT,
+        FIELD(inputDelay),
+        0,
+        CONFIG_INPUT_DELAY_MAX,
+        "For a host: the game's frames, a 30th of a second each, between a\n"
+        "press and its effect, which hides the trip between the players"},
     CONTROL("a", PAD_CONTROL_A),
     CONTROL("b", PAD_CONTROL_B),
     CONTROL("z", PAD_CONTROL_Z),
@@ -275,9 +305,9 @@ static const char f_ControlsComment[] =
 // Phones' GPUs pay more for each sample than desktops' do, so they draw
 // with one by default
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-#define DEFAULT_ANTIALIASING ANTIALIASING_OFF
+#    define DEFAULT_ANTIALIASING ANTIALIASING_OFF
 #else
-#define DEFAULT_ANTIALIASING ANTIALIASING_4X
+#    define DEFAULT_ANTIALIASING ANTIALIASING_4X
 #endif
 
 void SetDefaultConfig(Config *config) {
@@ -292,6 +322,8 @@ void SetDefaultConfig(Config *config) {
     config->aspect = ASPECT_4_3;
     config->pausesWhenUnfocused = true;
     config->volume = CONFIG_VOLUME_MAX;
+    config->directPort = CONFIG_DEFAULT_PORT;
+    config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
     SetDefaultPadBindings(&config->bindings);
 }
 
@@ -540,8 +572,8 @@ static bool ParseControl(Span span, PadBindings *bindings, PadControl control) {
 // Sets a setting from its value, or gives false and changes nothing
 static bool ParseSetting(const Setting *setting, Span value, Config *config) {
     switch (setting->kind) {
-        case SETTING_ROM_PATH:
-            return CopySpan(value, SettingField(config, setting), CONFIG_PATH_SIZE);
+        case SETTING_TEXT:
+            return CopySpan(value, SettingField(config, setting), (size_t)setting->max);
         case SETTING_BOOL:
             return ParseBool(value, SettingField(config, setting));
         case SETTING_INT:
@@ -832,7 +864,7 @@ static void AppendSettingValue(TextBuilder *builder, const Setting *setting, con
     int i;
 
     switch (setting->kind) {
-        case SETTING_ROM_PATH:
+        case SETTING_TEXT:
             AppendText(builder, "%s", (const char *)field);
             break;
         case SETTING_BOOL:

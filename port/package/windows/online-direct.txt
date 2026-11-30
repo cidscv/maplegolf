@@ -1,11 +1,16 @@
-The others connect straight to the host:
+This build has no relay server of its own. If you have one, type its
+address in the Relay server field of the Multiplayer page; then the host
+chooses Host a game, and the others join by the room's code it shows. Or
+the others connect straight to the host:
 
  1. The host forwards UDP port 27064 on their router to their computer.
     How to do it depends on the router: search for its model and "port
     forwarding".
- 2. The host starts "Host an online game.bat", and says how many play.
+ 2. The host chooses Multiplayer on the main menu, opens Advanced, and
+    chooses Host on this port.
  3. The host tells the others their public address, which a search for
     "what is my IP" shows.
  4. The host lets the game through the Windows firewall, if Windows asks.
- 5. Everyone else starts "Join an online game.bat" and types the host's
-    address.
+ 5. Everyone else chooses Multiplayer, opens Advanced, types the host's
+    address, and chooses Join at this address.
+ 6. Once everyone is in the lobby, the host chooses Start the game.

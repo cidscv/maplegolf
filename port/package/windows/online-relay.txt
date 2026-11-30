@@ -1,7 +1,8 @@
 The players meet through a relay server, by a room's code:
 
- 1. The host starts "Host an online game.bat", and says how many play.
-    The game's window shows a code of five letters in its title, and
-    copies it.
+ 1. The host chooses Multiplayer on the main menu, then Host a game. The
+    lobby shows a code of five letters; Copy puts it on the clipboard.
  2. The host pastes the code to the others.
- 3. Everyone else starts "Join an online game.bat" and types the code.
+ 3. Everyone else chooses Multiplayer, types the code or pastes it with
+    Paste, and chooses Join a game.
+ 4. Once everyone is in the lobby, the host chooses Start the game.

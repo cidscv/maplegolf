@@ -10,6 +10,7 @@
 #define STATE_HEADER_SIZE 7
 #define HASH_SIZE 8
 #define DESYNC_SIZE 8
+#define LOBBY_SIZE 3
 
 static void Put16(uint8_t *bytes, uint16_t value) {
     bytes[0] = (uint8_t)value;
@@ -94,6 +95,10 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
             bytes[5] = message->as.desync.playerIndex;
             Put16(bytes + 6, message->as.desync.differences);
             return DESYNC_SIZE;
+        case NET_MESSAGE_LOBBY:
+            bytes[1] = message->as.lobby.playerIndex;
+            bytes[2] = message->as.lobby.playerCount;
+            return LOBBY_SIZE;
     }
 
     return 0;
@@ -166,7 +171,8 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.state.frame = Get32(bytes + 2);
             message->as.state.count = bytes[6];
             if (message->as.state.playerIndex >= NET_PLAYER_MAX ||
-                message->as.state.count == 0 || message->as.state.count > NET_STATE_HASH_MAX ||
+                message->as.state.count == 0 ||
+                message->as.state.count > NET_STATE_HASH_MAX ||
                 length != STATE_HEADER_SIZE + ((size_t)message->as.state.count * HASH_SIZE)) {
                 return false;
             }
@@ -186,6 +192,16 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.desync.playerIndex = bytes[5];
             message->as.desync.differences = Get16(bytes + 6);
             return message->as.desync.playerIndex < NET_PLAYER_MAX;
+        case NET_MESSAGE_LOBBY:
+            if (length != LOBBY_SIZE) {
+                return false;
+            }
+
+            message->as.lobby.playerIndex = bytes[1];
+            message->as.lobby.playerCount = bytes[2];
+            return message->as.lobby.playerCount >= 1 &&
+                message->as.lobby.playerCount <= NET_PLAYER_MAX &&
+                message->as.lobby.playerIndex < message->as.lobby.playerCount;
     }
 
     return false;

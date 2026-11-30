@@ -4,7 +4,8 @@
  * sixtieth of a second it reads the controllers, raises the video retrace
  * that drives the game, and shows the frame buffer that the retrace chose.
  *
- *     mariogolf64 [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--fullscreen] [--save PATH] [--config PATH]
+ *     mariogolf64 [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--fullscreen] [--save PATH]
+ * [--config PATH]
  *                 [--gpu-debug] [--headless] [--frames N] [--game-frames N]
  *                 [--screenshot PATH]
  *                 [--input-script PATH] [--record PATH] [--version] [ROM]
@@ -37,40 +38,45 @@
 #include <ultra64.h>
 
 #if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID)
-#include <unistd.h>
+#    include <unistd.h>
 #endif
 
 #include "audio_output.h"
+#include "camera/view_projection.h"
+#include "color_images.h"
 #include "config.h"
 #include "config_file.h"
 #include "input.h"
 #include "input_recorder.h"
 #include "input_script.h"
 #include "lockstep.h"
-#include "main_menu.h"
 #include "log_file.h"
+#include "main_menu.h"
 #include "netplay.h"
 #include "options.h"
-#include "port/nusys_host.h"
 #include "port/kmc.h"
+#include "port/nusys_host.h"
 #include "port/os_host.h"
+#include "port/state_log.h"
 #include "presenter.h"
-#include "relay_protocol.h"
-#include "settings_menu.h"
-#include "color_images.h"
 #include "rcp.h"
+#include "relay_protocol.h"
 #include "rom_image.h"
 #include "rsp.h"
 #include "save_memory.h"
 #include "sdl_gpu_backend.h"
+#include "settings_menu.h"
 #include "stall_watch.h"
-#include "port/state_log.h"
-#include "camera/view_projection.h"
 #include "system/rom_arrays.h"
 #include "version.h"
 #include "window_place.h"
 
 #define WINDOW_TITLE "Mario Golf"
+// The relay server that online games use unless --relay or the settings
+// name another, which the build can give; empty for none
+#ifndef MG64_DEFAULT_RELAY
+#    define MG64_DEFAULT_RELAY ""
+#endif
 #define DEFAULT_ROM_NAME "baserom.us.z64"
 #define WINDOW_SCALE 3
 #define RETRACES_PER_SECOND 60
@@ -757,24 +763,38 @@ static void ChooseFrameRateOf(int rate) {
     }
 
     f_PresentRate = SDL_clamp(rate, RETRACES_PER_SECOND / 2, CONFIG_FRAME_RATE_MAX);
-    f_TweenCount =
-        SDL_clamp((f_PresentRate + (GAME_FRAMES_PER_SECOND / 2)) / GAME_FRAMES_PER_SECOND - 1,
-            0,
-            COLOR_IMAGE_TWEEN_MAX);
-    SDL_Log("Showing %d frames a second, %d between each two of the game's", f_PresentRate, f_TweenCount);
+    f_TweenCount = SDL_clamp(
+        (f_PresentRate + (GAME_FRAMES_PER_SECOND / 2)) / GAME_FRAMES_PER_SECOND - 1,
+        0,
+        COLOR_IMAGE_TWEEN_MAX
+    );
+    SDL_Log(
+        "Showing %d frames a second, %d between each two of the game's",
+        f_PresentRate,
+        f_TweenCount
+    );
 }
 
 // The menu's numbers for the choices are Config's
 SDL_COMPILE_TIME_ASSERT(menu_antialiasing, ANTIALIASING_8X == 3);
 SDL_COMPILE_TIME_ASSERT(menu_present, PRESENT_IMMEDIATE == 2);
 SDL_COMPILE_TIME_ASSERT(menu_fit, FIT_STRETCH == 2);
-SDL_COMPILE_TIME_ASSERT(menu_aspect, ASPECT_4_3 == 0 && ASPECT_16_10 == 1 && ASPECT_16_9 == 2 && ASPECT_21_9 == 3 && ASPECT_AUTO == 4);
+SDL_COMPILE_TIME_ASSERT(
+    menu_aspect,
+    ASPECT_4_3 == 0 && ASPECT_16_10 == 1 && ASPECT_16_9 == 2 && ASPECT_21_9 == 3 && ASPECT_AUTO == 4
+);
 
 // The menu's bindings are laid out as PadBindings' sources
 SDL_COMPILE_TIME_ASSERT(menu_controls, MENU_CONTROL_COUNT == PAD_CONTROL_COUNT);
 SDL_COMPILE_TIME_ASSERT(menu_sources, MENU_SOURCES_PER_CONTROL == PAD_SOURCES_PER_CONTROL);
 SDL_COMPILE_TIME_ASSERT(menu_source_size, sizeof(MenuSource) == sizeof(PadSource));
-SDL_COMPILE_TIME_ASSERT(menu_source_kinds, MENU_SOURCE_KEY == PAD_SOURCE_KEY && MENU_SOURCE_BUTTON == PAD_SOURCE_BUTTON && MENU_SOURCE_AXIS_PLUS == PAD_SOURCE_AXIS_PLUS && MENU_SOURCE_AXIS_MINUS == PAD_SOURCE_AXIS_MINUS);
+SDL_COMPILE_TIME_ASSERT(
+    menu_source_kinds,
+    MENU_SOURCE_KEY == PAD_SOURCE_KEY &&
+        MENU_SOURCE_BUTTON == PAD_SOURCE_BUTTON &&
+        MENU_SOURCE_AXIS_PLUS == PAD_SOURCE_AXIS_PLUS &&
+        MENU_SOURCE_AXIS_MINUS == PAD_SOURCE_AXIS_MINUS
+);
 SDL_COMPILE_TIME_ASSERT(menu_axis_max, MENU_AXIS_MAX == PAD_AXIS_MAX);
 
 static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu) {
@@ -985,8 +1005,11 @@ static void ResizeRenderer(bool isResized) {
 
     SuspendRdpTargets();
     if (isResized) {
-        const uint32_t height =
-            RenderHeightFrom(f_Config.renderScale, f_Config.renderHeight, ScreenFitOf(f_Config.fit));
+        const uint32_t height = RenderHeightFrom(
+            f_Config.renderScale,
+            f_Config.renderHeight,
+            ScreenFitOf(f_Config.fit)
+        );
 
         ResizeGpuBackend(height, SampleCountOf(f_Config.antialiasing));
         SDL_Log(
@@ -1059,37 +1082,52 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
 // While the settings menu is open, no retraces come, so the game and its
 // music wait, and the window shows the last frame under the menu. Closing
 // it saves what changed, and keeps from the game the buttons still held.
-static void RunSettingsMenu(void) {
-    bool hasChanged = false;
+static bool f_AreMenuSettingsChanged;
 
-    SDL_Log("Paused at game frame %ld for the settings menu", CountGameFrames());
-    while (!f_IsQuitting && IsSettingsMenuOpen()) {
-        const Uint64 start = SDL_GetTicksNS();
-        const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
-        MenuSettings settings;
-        SDL_Event event;
-        Uint64 spent;
-
-        while (SDL_PollEvent(&event)) {
-            HandleEvent(&event);
-        }
-
-        PresentShownFrame();
-        if (TakeSettingsMenuChanges(&settings)) {
-            ApplyMenuSettings(&settings);
-            hasChanged = true;
-        }
-
-        spent = SDL_GetTicksNS() - start;
-        if (spent < period) {
-            SDL_DelayPrecise(period - spent);
-        }
-    }
-
-    if (hasChanged && f_ConfigPath != NULL && !StoreConfigFile(f_ConfigPath, &f_Config)) {
+// Saves the settings, if the menus changed them
+static void StoreChangedSettings(void) {
+    if (f_AreMenuSettingsChanged &&
+        f_ConfigPath != NULL &&
+        !StoreConfigFile(f_ConfigPath, &f_Config)) {
         SDL_Log("Can't save the settings to %s", f_ConfigPath);
     }
 
+    f_AreMenuSettingsChanged = false;
+}
+
+// Runs a frame of the menus while the game waits or hasn't started: handles
+// the events, draws, applies what the settings menu changed, and waits out
+// the rest of the frame
+static void RunMenuFrame(void) {
+    const Uint64 start = SDL_GetTicksNS();
+    const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
+    MenuSettings settings;
+    SDL_Event event;
+    Uint64 spent;
+
+    while (SDL_PollEvent(&event)) {
+        HandleEvent(&event);
+    }
+
+    PresentShownFrame();
+    if (TakeSettingsMenuChanges(&settings)) {
+        ApplyMenuSettings(&settings);
+        f_AreMenuSettingsChanged = true;
+    }
+
+    spent = SDL_GetTicksNS() - start;
+    if (spent < period) {
+        SDL_DelayPrecise(period - spent);
+    }
+}
+
+static void RunSettingsMenu(void) {
+    SDL_Log("Paused at game frame %ld for the settings menu", CountGameFrames());
+    while (!f_IsQuitting && IsSettingsMenuOpen()) {
+        RunMenuFrame();
+    }
+
+    StoreChangedSettings();
     switch (TakeSettingsMenuRequest()) {
         case SETTINGS_MENU_REQUEST_MAIN_MENU:
             SDL_Log("Quitting to the main menu");
@@ -1107,33 +1145,24 @@ static void RunSettingsMenu(void) {
     SDL_Log("Resumed at game frame %ld", CountGameFrames());
 }
 
+static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t romSize);
+static void DescribeOnlineSettings(MainMenuOnline *online);
+
 // Shows the main menu, before the game starts, until the player chooses to
-// play or to quit; false to quit. Without ImGui, there's no menu, and the
-// game starts.
-static bool RunMainMenu(void) {
+// play, alone or online, or to quit; false to quit. Without ImGui, there's
+// no menu, and the game starts.
+static bool RunMainMenu(const uint8_t *rom, size_t romSize) {
     char version[96];
-    bool hasChanged = false;
+    MainMenuOnline online;
 
     (void)SDL_snprintf(version, sizeof(version), "Version %s (%s)", g_PortVersion, g_PortRevision);
     OpenMainMenu(version);
+    DescribeOnlineSettings(&online);
+    SetMainMenuOnline(&online, MG64_DEFAULT_RELAY);
     while (!f_IsQuitting && IsMainMenuOpen()) {
-        const Uint64 start = SDL_GetTicksNS();
-        const Uint64 period = SDL_NS_PER_SECOND / (Uint64)f_PresentRate;
-        MenuSettings settings;
-        SDL_Event event;
-        Uint64 spent;
+        const MainMenuChoice choice = TakeMainMenuChoice();
 
-        while (SDL_PollEvent(&event)) {
-            HandleEvent(&event);
-        }
-
-        PresentShownFrame();
-        if (TakeSettingsMenuChanges(&settings)) {
-            ApplyMenuSettings(&settings);
-            hasChanged = true;
-        }
-
-        switch (TakeMainMenuChoice()) {
+        switch (choice) {
             case MAIN_MENU_CHOICE_SINGLE_PLAYER:
                 SDL_Log("Playing alone, from the main menu");
                 CloseMainMenu();
@@ -1144,24 +1173,30 @@ static bool RunMainMenu(void) {
             case MAIN_MENU_CHOICE_QUIT:
                 f_IsQuitting = true;
                 break;
-            case MAIN_MENU_CHOICE_MULTIPLAYER:
+            case MAIN_MENU_CHOICE_HOST_ROOM:
+            case MAIN_MENU_CHOICE_JOIN_ROOM:
+            case MAIN_MENU_CHOICE_HOST_DIRECT:
+            case MAIN_MENU_CHOICE_JOIN_DIRECT:
+                if (PlayOnlineFromMenu(choice, rom, romSize)) {
+                    CloseMainMenu();
+                }
+
+                break;
+            case MAIN_MENU_CHOICE_START_ONLINE:
+            case MAIN_MENU_CHOICE_LEAVE_LOBBY:
             case MAIN_MENU_CHOICE_NONE:
                 break;
         }
 
-        spent = SDL_GetTicksNS() - start;
-        if (spent < period) {
-            SDL_DelayPrecise(period - spent);
+        if (IsMainMenuOpen()) {
+            RunMenuFrame();
         }
     }
 
     CloseMainMenu();
     CloseSettingsMenu();
     (void)TakeSettingsMenuRequest();
-    if (hasChanged && f_ConfigPath != NULL && !StoreConfigFile(f_ConfigPath, &f_Config)) {
-        SDL_Log("Can't save the settings to %s", f_ConfigPath);
-    }
-
+    StoreChangedSettings();
     // The press that chose doesn't reach the game
     HoldBackHeldInputs();
     return !f_IsQuitting;
@@ -1184,10 +1219,10 @@ static void RestartProgram(int argc, char **argv) {
     StopLogFile();
 #if defined(SDL_PLATFORM_UNIX) && !defined(SDL_PLATFORM_ANDROID)
     (void)fflush(NULL);
-#if defined(SDL_PLATFORM_LINUX)
+#    if defined(SDL_PLATFORM_LINUX)
     // The program's own file, wherever it was started from
     execv("/proc/self/exe", arguments);
-#endif
+#    endif
     execvp(arguments[0], arguments);
     // ultratypes.h takes errno's name for libultra's, so the reason is lost
     SDL_Log("Can't start the program again");
@@ -1210,9 +1245,14 @@ static void RestartProgram(int argc, char **argv) {
 // Whether to show the main menu: not when the command line says what to
 // play, online, from a script, or for a test
 static bool IsMainMenuWanted(const Options *options) {
-    return !options->isHeadless && options->inputScriptPath == NULL && options->frameLimit == 0 &&
-        options->gameFrameLimit == 0 && !options->isHosting && options->joinAddress == NULL &&
-        options->roomCode == NULL && options->screenshotPath == NULL &&
+    return !options->isHeadless &&
+        options->inputScriptPath == NULL &&
+        options->frameLimit == 0 &&
+        options->gameFrameLimit == 0 &&
+        !options->isHosting &&
+        options->joinAddress == NULL &&
+        options->roomCode == NULL &&
+        options->screenshotPath == NULL &&
         options->renderedScreenshotPath == NULL;
 }
 
@@ -1381,7 +1421,8 @@ static bool AwaitNetplayFrame(void) {
                 if (HasNetplayLostRelay()) {
                     SDL_strlcpy(
                         text,
-                        "The connection to the relay server was lost, so the online game can't go on.",
+                        "The connection to the relay server was lost, so the online game can't go "
+                        "on.",
                         sizeof(text)
                     );
                 }
@@ -1437,20 +1478,22 @@ static uint32_t ChecksumBuild(void) {
     return SDL_crc32(crc, g_PortRevision, SDL_strlen(g_PortRevision));
 }
 
-// Hosts or joins as the options say, if they do, and waits for every
-// player; then the game plays the session's controllers, from the host's
-// save. A guest's own save stays as it was. Gives false if it can't.
-// The relay server that the game uses unless --relay names another, which
-// the build can give; empty for none
-#ifndef MG64_DEFAULT_RELAY
-#define MG64_DEFAULT_RELAY ""
-#endif
+// The sizes and limits that the menu and the settings share with online play
+SDL_COMPILE_TIME_ASSERT(menu_address, MAIN_MENU_ADDRESS_SIZE == CONFIG_ADDRESS_SIZE);
+SDL_COMPILE_TIME_ASSERT(menu_code, MAIN_MENU_CODE_SIZE == RELAY_CODE_LENGTH + 1);
+SDL_COMPILE_TIME_ASSERT(menu_players, MAIN_MENU_PLAYER_MAX == NET_PLAYER_MAX);
+SDL_COMPILE_TIME_ASSERT(config_delay, CONFIG_INPUT_DELAY_MAX == NET_INPUT_DELAY_MAX);
+SDL_COMPILE_TIME_ASSERT(config_port, CONFIG_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
+
+// The room's code shown in the window's title, or empty
+static char f_TitleRoomCode[RELAY_CODE_LENGTH + 1];
 
 // Shows the room's code for the host to give the others: in the window's
 // title, while the window waits, and on the clipboard, to paste into a chat
 static void ShowRoomCode(const char *code) {
     char title[64];
 
+    SDL_strlcpy(f_TitleRoomCode, code, sizeof(f_TitleRoomCode));
     (void)SDL_snprintf(title, sizeof(title), "%s - room code %s (copied)", WINDOW_TITLE, code);
     if (f_Window != NULL) {
         (void)SDL_SetWindowTitle(f_Window, title);
@@ -1466,22 +1509,71 @@ static void ShowOnlineStartProblem(const char *problem) {
     }
 }
 
+// Started from the command line, the session waits with no menu, and the
+// room's code shows in the title
+static NetplayWaitAnswer WaitOnCommandLine(const NetplayLobby *lobby) {
+    if (lobby->roomCode[0] != '\0' && SDL_strcmp(lobby->roomCode, f_TitleRoomCode) != 0) {
+        ShowRoomCode(lobby->roomCode);
+    }
+
+    return PollQuitEvents() ? NETPLAY_WAIT_STOP : NETPLAY_WAIT_ON;
+}
+
+// Waits for the session to start, as the wait says; then the game plays
+// the session's controllers, from the host's save, which the host reads
+// here. A guest's own save stays as it was. Gives false if it can't, with
+// GetNetplayProblem saying why, unless the wait stopped it.
+static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
+    const bool isHost = netplay->joinAddress == NULL && netplay->roomCode == NULL;
+    size_t saveSize = 0;
+    void *save = NULL;
+    const uint8_t *sharedSave;
+    uint32_t sharedSize;
+    bool isStarted;
+
+    if (isHost) {
+        save = ReadSaveMemoryFile(PC_SRAM_SIZE, &saveSize);
+        netplay->save = save;
+        netplay->saveSize = (uint32_t)saveSize;
+        SDL_Log("Online: sharing %s", (save != NULL) ? "this game's save" : "no save");
+    }
+
+    isStarted = StartNetplay(netplay, wait);
+    SDL_free(save);
+    netplay->save = NULL;
+    if (!isStarted) {
+        return false;
+    }
+
+    if (!isHost) {
+        SetSaveMemoryPath(NULL);
+        SDL_Log("Online: playing on the host's save; this game's own save stays as it was");
+    }
+
+    sharedSave = GetNetplaySave(&sharedSize);
+    UseSaveMemoryImage(sharedSave, sharedSize);
+    ShareControllers(
+        (u8)((1u << GetNetplayPlayerCount()) - 1),
+        GetNetplayPlayerIndex(),
+        ReadNetplayPad
+    );
+    return true;
+}
+
+// Hosts or joins as the command line says, if it does, and waits for every
+// player. Gives false if it can't.
 static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t romSize) {
     const bool isRelayed = options->isRoomHosted || options->roomCode != NULL;
     char roomCode[RELAY_CODE_LENGTH + 1];
     NetplayOptions netplay = {
         .joinAddress = options->joinAddress,
         .port = (uint16_t)options->hostPort,
-        .showRoomCode = ShowRoomCode,
         .playerCount = options->playerCount,
         .inputDelay = options->inputDelay,
         .romChecksum = ComputeRomChecksum(rom, romSize),
         .buildChecksum = ChecksumBuild(),
+        .waitMs = NETPLAY_WAIT_MS,
     };
-    size_t saveSize = 0;
-    void *save = NULL;
-    const uint8_t *sharedSave;
-    uint32_t sharedSize;
     bool isStarted;
 
     if (!options->isHosting && options->joinAddress == NULL && options->roomCode == NULL) {
@@ -1489,9 +1581,12 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
     }
 
     if (isRelayed) {
-        netplay.relayAddress = (options->relayAddress != NULL) ? options->relayAddress : MG64_DEFAULT_RELAY;
+        netplay.relayAddress =
+            (options->relayAddress != NULL) ? options->relayAddress : MG64_DEFAULT_RELAY;
         if (netplay.relayAddress[0] == '\0') {
-            ShowOnlineStartProblem("This build has no relay server. Give one with --relay ADDRESS.");
+            ShowOnlineStartProblem(
+                "This build has no relay server. Give one with --relay ADDRESS."
+            );
             return false;
         }
     }
@@ -1514,49 +1609,140 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
         netplay.roomCode = roomCode;
     }
 
-    if (options->isHosting) {
-        save = ReadSaveMemoryFile(PC_SRAM_SIZE, &saveSize);
-        netplay.save = save;
-        netplay.saveSize = (uint32_t)saveSize;
-        SDL_Log("Online: sharing %s", (save != NULL) ? "this game's save" : "no save");
-    }
-
-    isStarted = StartNetplay(&netplay, PollQuitEvents);
-    SDL_free(save);
-    if (!isStarted) {
-        // Started from a shortcut, the player sees no log
-        const char *problem = GetNetplayProblem();
-
-        if (problem != NULL && f_Window != NULL) {
-            (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, problem, f_Window);
-        }
-
-        // The title may show a room's code, which is gone
-        if (f_Window != NULL) {
-            (void)SDL_SetWindowTitle(f_Window, WINDOW_TITLE);
-        }
-
-        return false;
-    }
-
+    isStarted = StartSession(&netplay, WaitOnCommandLine);
+    // The title may show a room's code, which is gone or no longer needed
+    f_TitleRoomCode[0] = '\0';
     if (f_Window != NULL) {
         (void)SDL_SetWindowTitle(f_Window, WINDOW_TITLE);
     }
 
-    if (!options->isHosting) {
-        SetSaveMemoryPath(NULL);
-        SDL_Log("Online: playing on the host's save; this game's own save stays as it was");
+    if (!isStarted && GetNetplayProblem() != NULL) {
+        // Started from a shortcut, the player sees no log
+        ShowOnlineStartProblem(GetNetplayProblem());
     }
 
-    sharedSave = GetNetplaySave(&sharedSize);
-    UseSaveMemoryImage(sharedSave, sharedSize);
+    return isStarted;
+}
 
-    ShareControllers(
-        (u8)((1u << GetNetplayPlayerCount()) - 1),
-        GetNetplayPlayerIndex(),
-        ReadNetplayPad
-    );
-    return true;
+// --- Online play from the menu ---
+
+// The lobby that the menu shows, but for what the session tells
+static MainMenuLobby f_Lobby;
+
+static void DescribeOnlineSettings(MainMenuOnline *online) {
+    SDL_zerop(online);
+    SDL_strlcpy(online->relayAddress, f_Config.relayAddress, sizeof(online->relayAddress));
+    SDL_strlcpy(online->directAddress, f_Config.directAddress, sizeof(online->directAddress));
+    online->directPort = f_Config.directPort;
+    online->inputDelay = f_Config.inputDelay;
+}
+
+// Keeps what the Multiplayer page holds in the settings, for next time
+static void KeepOnlineSettings(const MainMenuOnline *online) {
+    const int inputDelay = SDL_clamp(online->inputDelay, 0, CONFIG_INPUT_DELAY_MAX);
+
+    if (SDL_strcmp(online->relayAddress, f_Config.relayAddress) != 0 ||
+        SDL_strcmp(online->directAddress, f_Config.directAddress) != 0 ||
+        online->directPort != f_Config.directPort ||
+        inputDelay != f_Config.inputDelay) {
+        SDL_strlcpy(f_Config.relayAddress, online->relayAddress, sizeof(f_Config.relayAddress));
+        SDL_strlcpy(f_Config.directAddress, online->directAddress, sizeof(f_Config.directAddress));
+        f_Config.directPort = online->directPort;
+        f_Config.inputDelay = inputDelay;
+        f_AreMenuSettingsChanged = true;
+    }
+}
+
+// Shows the lobby while the session gathers, a frame at a time, and starts
+// or leaves it as the player chooses
+static NetplayWaitAnswer WaitInLobby(const NetplayLobby *lobby) {
+    f_Lobby.isOpen = lobby->isOpen;
+    f_Lobby.playerCount = lobby->playerCount;
+    f_Lobby.playerIndex = lobby->playerIndex;
+    if (lobby->roomCode[0] != '\0') {
+        SDL_strlcpy(f_Lobby.roomCode, lobby->roomCode, sizeof(f_Lobby.roomCode));
+    }
+
+    ShowMainMenuLobby(&f_Lobby);
+    RunMenuFrame();
+    if (f_IsQuitting) {
+        return NETPLAY_WAIT_STOP;
+    }
+
+    switch (TakeMainMenuChoice()) {
+        case MAIN_MENU_CHOICE_START_ONLINE:
+            SDL_Log("Online: the host starts the game");
+            return NETPLAY_WAIT_START;
+        case MAIN_MENU_CHOICE_LEAVE_LOBBY:
+            SDL_Log("Online: left the lobby");
+            return NETPLAY_WAIT_STOP;
+        default:
+            return NETPLAY_WAIT_ON;
+    }
+}
+
+// Hosts or joins as the Multiplayer page chose, and shows the lobby until
+// the session starts; false, with the menu saying why, if it doesn't
+static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t romSize) {
+    char roomCode[RELAY_CODE_LENGTH + 1];
+    MainMenuOnline online;
+    NetplayOptions netplay = {
+        .port = NETPLAY_DEFAULT_PORT,
+        .playerCount = NET_PLAYER_MAX,
+        .isStartChosen = true,
+        .romChecksum = ComputeRomChecksum(rom, romSize),
+        .buildChecksum = ChecksumBuild(),
+    };
+    const char *relay;
+
+    GetMainMenuOnline(&online);
+    KeepOnlineSettings(&online);
+    relay = (online.relayAddress[0] != '\0') ? online.relayAddress : MG64_DEFAULT_RELAY;
+    netplay.inputDelay = f_Config.inputDelay;
+    netplay.port = (uint16_t)f_Config.directPort;
+    SDL_zero(f_Lobby);
+    f_Lobby.isHost = choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_HOST_DIRECT;
+    f_Lobby.isRelayed =
+        choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_JOIN_ROOM;
+    f_Lobby.port = f_Config.directPort;
+    if (f_Lobby.isHost) {
+        f_Lobby.playerCount = 1;
+    }
+
+    if (f_Lobby.isRelayed) {
+        if (relay[0] == '\0') {
+            LeaveMainMenuLobby("Type a relay server's address.");
+            return false;
+        }
+
+        netplay.relayAddress = relay;
+        SDL_strlcpy(f_Lobby.where, relay, sizeof(f_Lobby.where));
+    }
+
+    if (choice == MAIN_MENU_CHOICE_JOIN_ROOM) {
+        if (!NormalizeRelayCode(online.roomCode, roomCode)) {
+            LeaveMainMenuLobby(
+                "That isn't a room code. A code is 5 letters, with no vowels, such as BCDFG."
+            );
+            return false;
+        }
+
+        netplay.roomCode = roomCode;
+        SDL_strlcpy(f_Lobby.roomCode, roomCode, sizeof(f_Lobby.roomCode));
+    }
+    else if (choice == MAIN_MENU_CHOICE_JOIN_DIRECT) {
+        netplay.joinAddress = f_Config.directAddress;
+        SDL_strlcpy(f_Lobby.where, f_Config.directAddress, sizeof(f_Lobby.where));
+    }
+
+    SDL_Log("Online: from the main menu");
+    if (StartSession(&netplay, WaitInLobby)) {
+        return true;
+    }
+
+    // Stopped by the player, the session has no problem to tell
+    LeaveMainMenuLobby(f_IsQuitting ? NULL : GetNetplayProblem());
+    return false;
 }
 
 // Raises the retraces at their own pace, whatever the display's rate. After
@@ -1956,7 +2142,7 @@ int main(int argc, char *argv[]) {
     RecordFirstPort(f_Recorder);
     f_TestDesyncFrame = options.testDesyncFrame;
     osPcSetGameFrameHook(HandleGameFrameEnd);
-    if (IsMainMenuWanted(&options) && !RunMainMenu()) {
+    if (IsMainMenuWanted(&options) && !RunMainMenu(rom, romSize)) {
         (void)ShutDown(NULL, NULL, -1);
         FreeInputScript(script);
         SDL_free(rom);
@@ -1996,7 +2182,11 @@ int main(int argc, char *argv[]) {
         return EXIT_SUCCESS;
     }
 
-    if (!ShutDown(options.screenshotPath, options.renderedScreenshotPath, options.screenshotTween) ||
+    if (!ShutDown(
+            options.screenshotPath,
+            options.renderedScreenshotPath,
+            options.screenshotTween
+        ) ||
         !isFinished) {
         FreeInputScript(script);
         SDL_free(rom);

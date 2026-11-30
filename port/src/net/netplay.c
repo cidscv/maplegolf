@@ -9,8 +9,6 @@
 #define RING_FRAMES 256
 // How long a join waits for the host to answer
 #define CONNECT_TIMEOUT_MS 10000
-// How long each wait for the network lasts, between asking whether to stop
-#define WAIT_SLICE_MS 50
 // The checks of the games' states that the host keeps open at once, and
 // those that the game's thread may note before the platform's sends them
 #define CHECK_SLOTS 16
@@ -212,7 +210,8 @@ static void HandleInput(const NetMessage *message, int fromPlayer) {
     const int playerIndex = message->as.input.playerIndex;
 
     // A guest may speak only for itself, and the host for anyone
-    if (playerIndex >= f_PlayerCount || playerIndex == f_PlayerIndex ||
+    if (playerIndex >= f_PlayerCount ||
+        playerIndex == f_PlayerIndex ||
         (f_IsHost && playerIndex != fromPlayer)) {
         return;
     }
@@ -231,11 +230,7 @@ static void NoteDesync(long frame, int playerIndex, uint16_t differences) {
         f_DesyncFrame = frame;
         f_DesyncPlayer = playerIndex;
         f_DesyncDifferences = differences;
-        SDL_Log(
-            "Online: player %d's game went its own way by frame %ld",
-            playerIndex + 1,
-            frame
-        );
+        SDL_Log("Online: player %d's game went its own way by frame %ld", playerIndex + 1, frame);
     }
 }
 
@@ -293,7 +288,9 @@ static void RecordState(long frame, int playerIndex, const uint64_t *hashes, int
 void NoteNetplayState(long frame, const uint64_t *hashes, int count) {
     StateCheck *check;
 
-    if (!f_IsActive || frame % NETPLAY_CHECK_FRAMES != 0 || count < 1 ||
+    if (!f_IsActive ||
+        frame % NETPLAY_CHECK_FRAMES != 0 ||
+        count < 1 ||
         count > NET_STATE_HASH_MAX) {
         return;
     }
@@ -378,8 +375,10 @@ static void HandleSessionEvent(const NetLinkEvent *event) {
             if (message.type == NET_MESSAGE_INPUT) {
                 HandleInput(&message, fromPlayer);
             }
-            else if (message.type == NET_MESSAGE_STATE && f_IsHost &&
-                message.as.state.playerIndex == fromPlayer && fromPlayer < f_PlayerCount) {
+            else if (message.type == NET_MESSAGE_STATE &&
+                f_IsHost &&
+                message.as.state.playerIndex == fromPlayer &&
+                fromPlayer < f_PlayerCount) {
                 RecordState(
                     (long)message.as.state.frame,
                     fromPlayer,
@@ -431,7 +430,8 @@ static void Service(int timeoutMs) {
     if (PollNetLinks(timeoutMs, &event)) {
         do {
             HandleSessionEvent(&event);
-        } while (PollNetLinks(0, &event));
+        }
+        while (PollNetLinks(0, &event));
     }
 
     FlushNetLinks();
@@ -473,92 +473,148 @@ SDL_PRINTF_VARARG_FUNC(1) static void Fail(SDL_PRINTF_FORMAT_STRING const char *
     SDL_Log("Online: %s", f_Problem);
 }
 
-// The host waits for each guest's hello, gives it the next number, and
-// starts everyone once all have come. Through a relay, it first waits for
-// the room, and shows its code.
-static bool AwaitGuests(const NetplayOptions *options, bool (*shouldStop)(void)) {
-    const int playerCount = options->playerCount;
-    int joined = 1;
-    int i;
+// Tells each guest who's waiting, and their place
+static void SendLobby(int playerCount) {
+    for (int i = 1; i < playerCount; i++) {
+        NetMessage lobby = {.type = NET_MESSAGE_LOBBY};
 
-    if (options->relayAddress == NULL) {
-        SDL_Log("Online: waiting for %d more players", playerCount - joined);
+        lobby.as.lobby.playerIndex = (uint8_t)i;
+        lobby.as.lobby.playerCount = (uint8_t)playerCount;
+        Send(f_Links[i], &lobby);
     }
 
-    while (joined < playerCount) {
-        NetLinkEvent event;
-        NetMessage message;
-        int playerIndex;
+    FlushNetLinks();
+}
 
-        if (shouldStop()) {
+// Handles what came while the host gathers its players, with the lobby's
+// count the players who have joined; false if the session can't start
+static bool HandleGatheringEvent(
+    const NetLinkEvent *event,
+    const NetplayOptions *options,
+    NetplayLobby *lobby
+) {
+    const int playerIndex = FindLinkPlayer(event->link);
+    NetMessage message;
+
+    switch (event->type) {
+        case NET_LINK_ROOM_OPENED:
+            SDL_Log("Online: the room's code is %s", event->code);
+            SDL_strlcpy(lobby->roomCode, event->code, sizeof(lobby->roomCode));
+            lobby->isOpen = true;
+            if (!options->isStartChosen) {
+                SDL_Log(
+                    "Online: waiting for %d more players",
+                    options->playerCount - lobby->playerCount
+                );
+            }
+
+            break;
+        case NET_LINK_REFUSED:
+            Fail(
+                "The relay server can't make a room, as %s.",
+                DescribeRelayRefusal(event->refusal)
+            );
+            return false;
+        case NET_LINK_CONNECTED:
+            break;
+        case NET_LINK_RECEIVED:
+            if (playerIndex >= 0) {
+                // A player says hello only once
+            }
+            else if (!Receive(event, &message) ||
+                message.type != NET_MESSAGE_HELLO ||
+                message.as.hello.magic != NET_MAGIC) {
+                Refuse(event->link, NET_REFUSAL_MALFORMED);
+            }
+            else if (message.as.hello.version != NET_PROTOCOL_VERSION) {
+                Refuse(event->link, NET_REFUSAL_VERSION);
+            }
+            else if (message.as.hello.buildChecksum != f_BuildChecksum) {
+                SDL_Log("Online: refused a player with another build of the port");
+                Refuse(event->link, NET_REFUSAL_BUILD);
+            }
+            else if (message.as.hello.romChecksum != f_RomChecksum) {
+                SDL_Log("Online: refused a player with another ROM");
+                Refuse(event->link, NET_REFUSAL_ROM);
+            }
+            else if (lobby->playerCount >= options->playerCount) {
+                Refuse(event->link, NET_REFUSAL_FULL);
+            }
+            else {
+                f_Links[lobby->playerCount] = event->link;
+                lobby->playerCount++;
+                SDL_Log("Online: player %d joined", lobby->playerCount);
+                SendLobby(lobby->playerCount);
+            }
+
+            break;
+        case NET_LINK_RELAY_LOST:
+            Fail("Lost the connection to the relay server.");
+            return false;
+        case NET_LINK_CLOSED:
+            // A player who leaves before the start gives up their place
+            if (playerIndex > 0) {
+                SDL_Log("Online: player %d left before the start", playerIndex + 1);
+                for (int i = playerIndex; i + 1 < lobby->playerCount; i++) {
+                    f_Links[i] = f_Links[i + 1];
+                }
+
+                lobby->playerCount--;
+                f_Links[lobby->playerCount] = -1;
+                SendLobby(lobby->playerCount);
+            }
+
+            break;
+    }
+
+    return true;
+}
+
+// The host waits for each guest's hello, gives it the next number, and
+// starts everyone once all have come, or when the wait says to. Through a
+// relay, it first waits for the room.
+static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
+    NetplayLobby lobby = {
+        .isHost = true,
+        .isOpen = options->relayAddress == NULL,
+        .playerCount = 1,
+        .playerIndex = 0,
+    };
+
+    if (lobby.isOpen && !options->isStartChosen) {
+        SDL_Log("Online: waiting for %d more players", options->playerCount - lobby.playerCount);
+    }
+
+    while (options->isStartChosen || lobby.playerCount < options->playerCount) {
+        const NetplayWaitAnswer answer = wait(&lobby);
+        NetLinkEvent event;
+
+        if (answer == NETPLAY_WAIT_STOP) {
             return false;
         }
 
-        if (!PollNetLinks(WAIT_SLICE_MS, &event)) {
-            continue;
+        if (answer == NETPLAY_WAIT_START && options->isStartChosen && lobby.playerCount > 1) {
+            break;
         }
 
-        playerIndex = FindLinkPlayer(event.link);
-        switch (event.type) {
-            case NET_LINK_ROOM_OPENED:
-                SDL_Log("Online: the room's code is %s", event.code);
-                SDL_Log("Online: waiting for %d more players", playerCount - joined);
-                if (options->showRoomCode != NULL) {
-                    options->showRoomCode(event.code);
+        if (PollNetLinks(options->waitMs, &event)) {
+            do {
+                if (!HandleGatheringEvent(&event, options, &lobby)) {
+                    return false;
                 }
-
-                break;
-            case NET_LINK_REFUSED:
-                Fail("The relay server can't make a room, as %s.", DescribeRelayRefusal(event.refusal));
-                return false;
-            case NET_LINK_CONNECTED:
-                break;
-            case NET_LINK_RECEIVED:
-                if (playerIndex >= 0) {
-                    // A player says hello only once
-                }
-                else if (!Receive(&event, &message) || message.type != NET_MESSAGE_HELLO ||
-                    message.as.hello.magic != NET_MAGIC) {
-                    Refuse(event.link, NET_REFUSAL_MALFORMED);
-                }
-                else if (message.as.hello.version != NET_PROTOCOL_VERSION) {
-                    Refuse(event.link, NET_REFUSAL_VERSION);
-                }
-                else if (message.as.hello.buildChecksum != f_BuildChecksum) {
-                    SDL_Log("Online: refused a player with another build of the port");
-                    Refuse(event.link, NET_REFUSAL_BUILD);
-                }
-                else if (message.as.hello.romChecksum != f_RomChecksum) {
-                    SDL_Log("Online: refused a player with another ROM");
-                    Refuse(event.link, NET_REFUSAL_ROM);
-                }
-                else {
-                    f_Links[joined] = event.link;
-                    joined++;
-                    SDL_Log("Online: player %d joined", joined);
-                }
-
-                break;
-            case NET_LINK_RELAY_LOST:
-                Fail("Lost the connection to the relay server.");
-                return false;
-            case NET_LINK_CLOSED:
-                // A player who leaves before the start gives up their place
-                if (playerIndex > 0) {
-                    SDL_Log("Online: player %d left before the start", playerIndex + 1);
-                    for (i = playerIndex; i + 1 < joined; i++) {
-                        f_Links[i] = f_Links[i + 1];
-                    }
-
-                    joined--;
-                    f_Links[joined] = -1;
-                }
-
-                break;
+            }
+            while (PollNetLinks(0, &event));
         }
     }
 
-    for (i = 1; i < playerCount; i++) {
+    // Whoever connected without joining is too late
+    for (int link = 1; link < NET_LINK_MAX; link++) {
+        if (FindLinkPlayer(link) < 0) {
+            Refuse(link, NET_REFUSAL_FULL);
+        }
+    }
+
+    for (int i = 1; i < lobby.playerCount; i++) {
         NetMessage save = {.type = NET_MESSAGE_SAVE};
         NetMessage start = {.type = NET_MESSAGE_START};
 
@@ -568,17 +624,23 @@ static bool AwaitGuests(const NetplayOptions *options, bool (*shouldStop)(void))
         Send(f_Links[i], &save);
 
         start.as.start.playerIndex = (uint8_t)i;
-        start.as.start.playerCount = (uint8_t)playerCount;
+        start.as.start.playerCount = (uint8_t)lobby.playerCount;
         start.as.start.inputDelay = (uint8_t)options->inputDelay;
         Send(f_Links[i], &start);
     }
 
     FlushNetLinks();
-    return Begin(0, playerCount, options->inputDelay);
+    return Begin(0, lobby.playerCount, options->inputDelay);
 }
 
 // Splits "name:port" into the name and the port, which defaults
-static bool ParseAddress(const char *text, uint16_t defaultPort, char *name, size_t nameSize, uint16_t *port) {
+static bool ParseAddress(
+    const char *text,
+    uint16_t defaultPort,
+    char *name,
+    size_t nameSize,
+    uint16_t *port
+) {
     const char *colon = SDL_strrchr(text, ':');
     size_t nameLength = (colon != NULL) ? (size_t)(colon - text) : SDL_strlen(text);
 
@@ -603,7 +665,7 @@ static bool ParseAddress(const char *text, uint16_t defaultPort, char *name, siz
     return true;
 }
 
-static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
+static bool Host(const NetplayOptions *options, NetplayWait wait) {
     if (options->playerCount < 1 || options->playerCount > NET_PLAYER_MAX) {
         Fail("A session has 1 to %d players.", NET_PLAYER_MAX);
         return false;
@@ -650,7 +712,7 @@ static bool Host(const NetplayOptions *options, bool (*shouldStop)(void)) {
     }
 
     f_IsHost = true;
-    return AwaitGuests(options, shouldStop);
+    return AwaitGuests(options, wait);
 }
 
 // Connects to the host, or to the relay and the host's room; false if the
@@ -687,12 +749,114 @@ static bool ConnectToHost(const NetplayOptions *options) {
     return true;
 }
 
+// How a guest's wait to start goes
+typedef enum Joining {
+    JOINING_ON,
+    JOINING_FAILED,
+    JOINING_STARTED,
+} Joining;
+
+// Says why the host didn't answer
+static void FailUnanswered(const NetplayOptions *options) {
+    if (options->relayAddress != NULL) {
+        Fail("The relay server %s didn't answer.", options->relayAddress);
+    }
+    else {
+        Fail(
+            "%s didn't answer. Check the address, and that the host is waiting with its port "
+            "forwarded.",
+            options->joinAddress
+        );
+    }
+}
+
+// Handles what came while a guest waits to start, with the lobby's isOpen
+// whether it's reached the host
+static Joining HandleJoiningEvent(
+    const NetLinkEvent *event,
+    const NetplayOptions *options,
+    NetplayLobby *lobby,
+    bool *hasSave
+) {
+    NetMessage message;
+
+    switch (event->type) {
+        case NET_LINK_CONNECTED: {
+            NetMessage hello = {.type = NET_MESSAGE_HELLO};
+
+            lobby->isOpen = true;
+            f_Links[0] = 0;
+            hello.as.hello.magic = NET_MAGIC;
+            hello.as.hello.version = NET_PROTOCOL_VERSION;
+            hello.as.hello.romChecksum = f_RomChecksum;
+            hello.as.hello.buildChecksum = f_BuildChecksum;
+            Send(0, &hello);
+            FlushNetLinks();
+            SDL_Log("Online: connected; waiting for the host to start");
+            break;
+        }
+        case NET_LINK_RECEIVED:
+            if (!Receive(event, &message)) {
+                break;
+            }
+
+            if (message.type == NET_MESSAGE_REFUSE) {
+                Fail(
+                    "The host refused to let this game join, as %s.",
+                    DescribeNetRefusal(message.as.refuse.reason)
+                );
+                return JOINING_FAILED;
+            }
+
+            if (message.type == NET_MESSAGE_LOBBY) {
+                lobby->playerCount = message.as.lobby.playerCount;
+                lobby->playerIndex = message.as.lobby.playerIndex;
+            }
+            else if (message.type == NET_MESSAGE_SAVE) {
+                f_SaveSize = message.as.save.size;
+                if (f_SaveSize != 0) {
+                    SDL_memcpy(f_Save, message.as.save.bytes, f_SaveSize);
+                }
+
+                *hasSave = true;
+            }
+            else if (message.type == NET_MESSAGE_START &&
+                message.as.start.playerIndex > 0 &&
+                *hasSave) {
+                (void)Begin(
+                    message.as.start.playerIndex,
+                    message.as.start.playerCount,
+                    message.as.start.inputDelay
+                );
+                return JOINING_STARTED;
+            }
+
+            break;
+        case NET_LINK_REFUSED:
+            Fail("Can't join, as %s.", DescribeRelayRefusal(event->refusal));
+            return JOINING_FAILED;
+        case NET_LINK_CLOSED:
+            f_Links[0] = -1;
+            if (lobby->isOpen) {
+                Fail("The host closed the connection.");
+            }
+            else {
+                FailUnanswered(options);
+            }
+
+            return JOINING_FAILED;
+        case NET_LINK_ROOM_OPENED:
+        case NET_LINK_RELAY_LOST:
+            break;
+    }
+
+    return JOINING_ON;
+}
+
 // A guest waits to connect, says hello, and waits for the start
-static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
-    const bool isRelay = options->relayAddress != NULL;
-    NetMessage hello = {.type = NET_MESSAGE_HELLO};
+static bool Join(const NetplayOptions *options, NetplayWait wait) {
+    NetplayLobby lobby = {.isHost = false};
     Uint64 deadline;
-    bool isConnected = false;
     bool hasSave = false;
 
     if (!ConnectToHost(options)) {
@@ -702,104 +866,32 @@ static bool Join(const NetplayOptions *options, bool (*shouldStop)(void)) {
     deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
     while (true) {
         NetLinkEvent event;
-        NetMessage message;
 
-        if (shouldStop()) {
+        if (wait(&lobby) == NETPLAY_WAIT_STOP) {
             return false;
         }
 
-        if (!isConnected && SDL_GetTicks() > deadline) {
-            if (isRelay) {
-                Fail("The relay server %s didn't answer.", options->relayAddress);
-            }
-            else {
-                Fail(
-                    "%s didn't answer. Check the address, and that the host is waiting with its "
-                    "port forwarded.",
-                    options->joinAddress
-                );
-            }
-
+        if (!lobby.isOpen && SDL_GetTicks() > deadline) {
+            FailUnanswered(options);
             return false;
         }
 
-        if (!PollNetLinks(WAIT_SLICE_MS, &event)) {
+        if (!PollNetLinks(options->waitMs, &event)) {
             continue;
         }
 
-        switch (event.type) {
-            case NET_LINK_CONNECTED:
-                isConnected = true;
-                f_Links[0] = 0;
-                hello.as.hello.magic = NET_MAGIC;
-                hello.as.hello.version = NET_PROTOCOL_VERSION;
-                hello.as.hello.romChecksum = f_RomChecksum;
-                hello.as.hello.buildChecksum = f_BuildChecksum;
-                Send(0, &hello);
-                FlushNetLinks();
-                SDL_Log("Online: connected; waiting for the host to start");
-                break;
-            case NET_LINK_RECEIVED:
-                if (!Receive(&event, &message)) {
-                    break;
-                }
+        do {
+            const Joining joining = HandleJoiningEvent(&event, options, &lobby, &hasSave);
 
-                if (message.type == NET_MESSAGE_REFUSE) {
-                    Fail(
-                        "The host refused to let this game join, as %s.",
-                        DescribeNetRefusal(message.as.refuse.reason)
-                    );
-                    return false;
-                }
-
-                if (message.type == NET_MESSAGE_SAVE) {
-                    f_SaveSize = message.as.save.size;
-                    if (f_SaveSize != 0) {
-                        SDL_memcpy(f_Save, message.as.save.bytes, f_SaveSize);
-                    }
-
-                    hasSave = true;
-                    break;
-                }
-
-                if (message.type == NET_MESSAGE_START && message.as.start.playerIndex > 0 &&
-                    hasSave) {
-                    return Begin(
-                        message.as.start.playerIndex,
-                        message.as.start.playerCount,
-                        message.as.start.inputDelay
-                    );
-                }
-
-                break;
-            case NET_LINK_REFUSED:
-                Fail("Can't join, as %s.", DescribeRelayRefusal(event.refusal));
-                return false;
-            case NET_LINK_CLOSED:
-                f_Links[0] = -1;
-                if (!isConnected && isRelay) {
-                    Fail("The relay server %s didn't answer.", options->relayAddress);
-                }
-                else if (!isConnected) {
-                    Fail(
-                        "%s didn't answer. Check the address, and that the host is waiting with "
-                        "its port forwarded.",
-                        options->joinAddress
-                    );
-                }
-                else {
-                    Fail("The host closed the connection.");
-                }
-
-                return false;
-            case NET_LINK_ROOM_OPENED:
-            case NET_LINK_RELAY_LOST:
-                break;
+            if (joining != JOINING_ON) {
+                return joining == JOINING_STARTED;
+            }
         }
+        while (PollNetLinks(0, &event));
     }
 }
 
-bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
+bool StartNetplay(const NetplayOptions *options, NetplayWait wait) {
     bool isStarted;
 
     f_Problem[0] = '\0';
@@ -825,9 +917,8 @@ bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void)) {
     f_SaveSize = 0;
     ClearLinks();
     f_IsHost = false;
-    isStarted = (options->joinAddress != NULL || options->roomCode != NULL)
-        ? Join(options, shouldStop)
-        : Host(options, shouldStop);
+    isStarted = (options->joinAddress != NULL || options->roomCode != NULL) ? Join(options, wait) :
+                                                                              Host(options, wait);
     if (!isStarted) {
         StopNetplay();
     }

@@ -62,8 +62,8 @@ in one step, for every preset but `android-arm64`, which has no tests. To config
 The `windows-mingw` preset cross-compiles the Windows build on Linux. Its
 `.exe` needs only Windows' own DLLs: MinGW's runtimes are linked into it.
 It opens no console window; started from a console, it writes its log
-there. To pack the zip that players unzip and play from, with a readme
-and shortcuts that host and join online games, from `package/windows/`:
+there. To pack the zip that players unzip and play from, with the readme
+from `package/windows/`:
 
 ```sh
 cmake --build --preset windows-mingw --target mg64_windows_zip
@@ -128,8 +128,8 @@ mariogolf64 [OPTIONS] [ROM]
 ```
 
 The program opens on its main menu, before the game starts: Single player
-starts the game, Settings opens the settings menu, and Quit quits.
-Multiplayer, online play's lobby, is to come. Once the game runs, the
+starts the game, Multiplayer hosts or joins an online game (see below),
+Settings opens the settings menu, and Quit quits. Once the game runs, the
 settings menu (F1, or Back and Start together) can quit the game, or quit
 to the main menu, which starts the program again. The main menu doesn't
 show when the command line says what to play: online, from an input
@@ -212,14 +212,41 @@ Then reconnect the adapter.
 
 ### Play online (early test)
 
-Online play is being built: for now, games are started from the command
-line, and everyone starts the game from boot together. There is no lobby
-yet. The settings menu can't open during an online game, and the game
-doesn't pause when its window loses the focus.
+Online play is being built. Everyone starts the game from boot together.
+The settings menu can't open during an online game, and the game doesn't
+pause when its window loses the focus.
 
 Players meet in one of two ways. Through a relay server, which
 [`relay/README.md`](relay/README.md) sets up, the host makes a room and
-the others join it by its code, and nobody forwards a port. Host a room
+the others join it by its code, and nobody forwards a port. Or straight
+between games, where the host's UDP port can be reached, as on one
+machine, a local network, or a forwarded port.
+
+#### From the main menu
+
+Multiplayer opens a page to host or join, which keeps what you type in
+the `[online]` settings for next time:
+
+- **Relay server**: the relay's `name` or `name:port`; empty for the one
+  that the build was configured with, `-DMG64_DEFAULT_RELAY=RELAY[:PORT]`,
+  if any, which the field suggests.
+- **Host a game** makes a room on the relay and opens the lobby, which
+  shows the room's code, with **Copy**, and who has joined. The host
+  chooses **Start the game** once at least one other player is there; up
+  to 4 play.
+- **Room code** and **Join a game** join a room; **Paste** takes a code
+  from the clipboard. The lobby shows who's there until the host starts.
+- **Advanced** sets the input delay, for a host, and plays without the
+  relay: **Host on this port**, or the host's address and **Join at this
+  address**.
+
+If the game can't host or join, the page says why. **Cancel** or
+**Leave**, or Escape or B, leaves the lobby.
+
+#### From the command line
+
+Online options skip the main menu, for scripts and tests; the host starts
+the game once the number of players it waits for have joined. Host a room
 for 2 players:
 
 ```sh
@@ -233,10 +260,8 @@ goes to the clipboard. Join the room, with the code in capitals or not:
 build/pc/linux/port/src/mariogolf64 --join-room CODE --relay RELAY[:PORT] baserom.us.z64
 ```
 
-A build configured with `-DMG64_DEFAULT_RELAY=RELAY[:PORT]` needs no
-`--relay`. Or, straight between games, where the host's UDP port can be
-reached, as on one machine, a local network, or a forwarded port, host on
-port 27064 unless you give another:
+A build with a default relay needs no `--relay`. Or, straight between
+games, host on port 27064 unless you give another:
 
 ```sh
 build/pc/linux/port/src/mariogolf64 --host 27064 --players 2 baserom.us.z64
@@ -248,11 +273,13 @@ And join it:
 build/pc/linux/port/src/mariogolf64 --join HOST[:PORT] baserom.us.z64
 ```
 
+#### Playing
+
 Each player plays with their first controller, or the keyboard, which
 plays the port of their player number. Each controller reaches the game
-`--input-delay` frames after it's read, 3 by default (a tenth of a
+the input delay after it's read, 3 frames by default (a tenth of a
 second), so that it has time to reach the other players; the host sets it
-for everyone. Each game waits for every player's controller before it
+for everyone, with `--input-delay` or on the Multiplayer page. Each game waits for every player's controller before it
 plays a frame, and stops if a player it waits for leaves.
 
 Every player needs the same build of the port and the same ROM: the host

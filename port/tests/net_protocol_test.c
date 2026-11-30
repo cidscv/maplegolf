@@ -38,7 +38,8 @@ static void TestHello(void) {
 
 // An input's fields, in little-endian order, with the stick signed
 static void TestInputBytes(void) {
-    static const uint8_t expected[] = {NET_MESSAGE_INPUT, 2, 0x04, 0x03, 0x02, 0x01, 0x34, 0x12, 0x80, 0x7F};
+    static const uint8_t expected[] =
+        {NET_MESSAGE_INPUT, 2, 0x04, 0x03, 0x02, 0x01, 0x34, 0x12, 0x80, 0x7F};
     NetMessage message = {.type = NET_MESSAGE_INPUT};
     NetMessage decoded;
     uint8_t bytes[NET_MESSAGE_SIZE_MAX];
@@ -158,6 +159,27 @@ static void TestDesync(void) {
     EXPECT(decoded.as.desync.differences == 0x0103);
 }
 
+static void TestLobby(void) {
+    NetMessage message = {.type = NET_MESSAGE_LOBBY};
+    NetMessage decoded;
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+
+    message.as.lobby.playerIndex = 2;
+    message.as.lobby.playerCount = 3;
+    decoded = RoundTrip(&message, 3);
+    EXPECT(decoded.as.lobby.playerIndex == 2);
+    EXPECT(decoded.as.lobby.playerCount == 3);
+
+    // The receiver's place must be among the players
+    message.as.lobby.playerIndex = 3;
+    EXPECT(EncodeNetMessage(&message, bytes) == 3);
+    EXPECT(!DecodeNetMessage(bytes, 3, &decoded));
+    message.as.lobby.playerIndex = 0;
+    message.as.lobby.playerCount = NET_PLAYER_MAX + 1;
+    EXPECT(EncodeNetMessage(&message, bytes) == 3);
+    EXPECT(!DecodeNetMessage(bytes, 3, &decoded));
+}
+
 static void TestRefusesOthers(void) {
     static const uint8_t unknown[] = {99, 0, 0, 0};
     static const uint8_t shortInput[] = {NET_MESSAGE_INPUT, 0, 0, 0};
@@ -178,6 +200,7 @@ int main(void) {
     TestSave();
     TestState();
     TestDesync();
+    TestLobby();
     TestRefusesOthers();
     return ReportTestResults("net_protocol_test");
 }

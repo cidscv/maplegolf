@@ -26,11 +26,42 @@ constexpr ImU32 GRASS_FAR = IM_COL32(85, 170, 70, 255);
 // Where the horizon is, as a share of the window's height
 constexpr float HORIZON_SHARE = 0.62f;
 
+// The Multiplayer and lobby pages' panel, in design pixels
+constexpr float PANEL_WIDTH = 560.0f;
+constexpr float PANEL_TEXT_SIZE = 20.0f;
+constexpr float PANEL_BUTTON_HEIGHT = 40.0f;
+constexpr float CODE_TEXT_SIZE = 56.0f;
+// The share of the window's height that the panel may take, from its top
+constexpr float PANEL_TOP_SHARE = 0.30f;
+constexpr float PANEL_HEIGHT_SHARE = 0.64f;
+// How long the lobby says that the code was copied
+constexpr Uint64 COPIED_MS = 2000;
+// The input delays that the page offers, in the game's frames
+constexpr int INPUT_DELAY_SHOWN_MAX = 10;
+constexpr ImVec4 PROBLEM_COLOR(1.0f, 0.55f, 0.45f, 1.0f);
+
+enum class Page {
+    Home,
+    Multiplayer,
+    Lobby,
+};
+
 struct MainMenu {
     bool isOpen;
-    bool isFocusDue; // To put the controller's cursor on the first button
+    // The button that the controller's cursor goes to next, shown, so that a
+    // controller can choose at once, or nullptr; the mouse hides the
+    // cursor, as ImGui does
+    const char *focusLabel;
     MainMenuChoice choice;
     char version[64];
+    Page page;
+    MainMenuOnline online;
+    char builtInRelay[MAIN_MENU_ADDRESS_SIZE];
+    MainMenuLobby lobby;
+    // The Multiplayer page's button last chosen, for the cursor to go back to
+    const char *chosenLabel;
+    char problem[256]; // Why the last try to play online failed, or empty
+    Uint64 copiedAt; // When the lobby's code was copied, or 0
 };
 
 MainMenu f_MainMenu;
@@ -58,20 +89,40 @@ void DrawBackground(ImDrawList *drawList, float width, float height) {
 
 // Text centred across the window, with a soft shadow, at a size in design
 // pixels
-void DrawCentredText(ImDrawList *drawList, float width, float y, float size, ImU32 color, const char *text) {
+void DrawCentredText(
+    ImDrawList *drawList,
+    float width,
+    float y,
+    float size,
+    ImU32 color,
+    const char *text
+) {
     ImFont *font = ImGui::GetFont();
     const ImVec2 extent = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
     const ImVec2 at((width - extent.x) * 0.5f, y);
     const float shadow = SDL_max(1.0f, size / 24.0f);
 
-    drawList->AddText(font, size, ImVec2(at.x + shadow, at.y + shadow), IM_COL32(0, 0, 0, 110), text);
+    drawList
+        ->AddText(font, size, ImVec2(at.x + shadow, at.y + shadow), IM_COL32(0, 0, 0, 110), text);
     drawList->AddText(font, size, at, color, text);
 }
 
-// A button of the menu's column; true when it's chosen
+// Puts the cursor on the button with a label, if it's due
+void FocusIfDue(const char *label, bool isEnabled) {
+    if (isEnabled &&
+        f_MainMenu.focusLabel != nullptr &&
+        SDL_strcmp(f_MainMenu.focusLabel, label) == 0) {
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetNavCursorVisible(true);
+        f_MainMenu.focusLabel = nullptr;
+    }
+}
+
+// A button of the home page's column; true when it's chosen
 bool MenuButton(const char *label, float scale, bool isEnabled) {
     bool isChosen;
 
+    FocusIfDue(label, isEnabled);
     ImGui::BeginDisabled(!isEnabled);
     // The style's scale, for the window's height, sizes the text
     ImGui::PushFont(nullptr, BUTTON_TEXT_SIZE);
@@ -81,46 +132,357 @@ bool MenuButton(const char *label, float scale, bool isEnabled) {
     return isChosen;
 }
 
+// A button across the panel; true when it's chosen
+bool PanelButton(const char *label, float scale, bool isEnabled) {
+    bool isChosen;
+
+    FocusIfDue(label, isEnabled);
+    ImGui::BeginDisabled(!isEnabled);
+    isChosen = ImGui::Button(label, ImVec2(-FLT_MIN, PANEL_BUTTON_HEIGHT * scale));
+    ImGui::EndDisabled();
+    return isChosen;
+}
+
+void GoTo(Page page, const char *focusLabel) {
+    f_MainMenu.page = page;
+    f_MainMenu.focusLabel = focusLabel;
+}
+
+// Chooses to play online from the Multiplayer page
+void ChooseOnline(MainMenuChoice choice, const char *label) {
+    f_MainMenu.choice = choice;
+    f_MainMenu.chosenLabel = label;
+    f_MainMenu.problem[0] = '\0';
+}
+
+// Whether Escape, or the controller's B, asks to go back, and not to stop
+// typing
+bool IsBackPressed() {
+    return !ImGui::GetIO().WantTextInput &&
+        (ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+            ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
+}
+
+// A room's code takes letters, which it makes capitals
+int FilterCodeLetter(ImGuiInputTextCallbackData *data) {
+    if (data->EventChar < 128 && SDL_isalpha((int)data->EventChar)) {
+        data->EventChar = (ImWchar)SDL_toupper((int)data->EventChar);
+        return 0;
+    }
+
+    return 1;
+}
+
+// Takes a room's code from the clipboard: its letters, as capitals
+void PasteCode() {
+    char *text = SDL_GetClipboardText();
+    size_t length = 0;
+
+    if (text == nullptr) {
+        return;
+    }
+
+    for (const char *at = text; *at != '\0' && length + 1 < sizeof(f_MainMenu.online.roomCode);
+        at++) {
+        if ((unsigned char)*at < 128 && SDL_isalpha(*at)) {
+            f_MainMenu.online.roomCode[length++] = (char)SDL_toupper(*at);
+        }
+    }
+
+    f_MainMenu.online.roomCode[length] = '\0';
+    SDL_free(text);
+}
+
+void LayOutHome(float scale) {
+    if (MenuButton("Single player", scale, true)) {
+        f_MainMenu.choice = MAIN_MENU_CHOICE_SINGLE_PLAYER;
+    }
+
+    if (MenuButton("Multiplayer", scale, true)) {
+        const bool hasRelay =
+            f_MainMenu.online.relayAddress[0] != '\0' || f_MainMenu.builtInRelay[0] != '\0';
+
+        f_MainMenu.problem[0] = '\0';
+        GoTo(Page::Multiplayer, hasRelay ? "Host a game" : "Back");
+    }
+
+    if (MenuButton("Settings", scale, true)) {
+        f_MainMenu.choice = MAIN_MENU_CHOICE_SETTINGS;
+    }
+
+    if (MenuButton("Quit", scale, true)) {
+        f_MainMenu.choice = MAIN_MENU_CHOICE_QUIT;
+    }
+}
+
+void LayOutMultiplayer(float scale) {
+    MainMenuOnline &online = f_MainMenu.online;
+    const bool hasRelay = online.relayAddress[0] != '\0' || f_MainMenu.builtInRelay[0] != '\0';
+    const bool hasCode = SDL_strlen(online.roomCode) == MAIN_MENU_CODE_SIZE - 1;
+
+    ImGui::SeparatorText("Play online");
+    ImGui::TextWrapped(
+        "Host a game and give the others its room code, or join a game by its code."
+    );
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Relay server");
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint(
+        "##relay",
+        (f_MainMenu.builtInRelay[0] != '\0') ? f_MainMenu.builtInRelay : "name or name:port",
+        online.relayAddress,
+        sizeof(online.relayAddress)
+    );
+    if (PanelButton("Host a game", scale, hasRelay)) {
+        ChooseOnline(MAIN_MENU_CHOICE_HOST_ROOM, "Host a game");
+    }
+
+    if (!hasRelay) {
+        ImGui::SetItemTooltip("Type a relay server's address, or play without one under Advanced");
+    }
+
+    ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Room code");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(
+        ImGui::CalcTextSize("WWWWWW").x + (ImGui::GetStyle().FramePadding.x * 2.0f)
+    );
+    ImGui::InputTextWithHint(
+        "##code",
+        "BCDFG",
+        online.roomCode,
+        sizeof(online.roomCode),
+        ImGuiInputTextFlags_CallbackCharFilter,
+        FilterCodeLetter
+    );
+    ImGui::SameLine();
+    if (ImGui::Button("Paste")) {
+        PasteCode();
+    }
+
+    if (PanelButton("Join a game", scale, hasRelay && hasCode)) {
+        ChooseOnline(MAIN_MENU_CHOICE_JOIN_ROOM, "Join a game");
+    }
+
+    ImGui::Spacing();
+    if (ImGui::CollapsingHeader("Advanced")) {
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+        ImGui::SliderInt("Input delay", &online.inputDelay, 0, INPUT_DELAY_SHOWN_MAX, "%d frames");
+        ImGui::SetItemTooltip(
+            "For a host: the game's frames between a press and what it does, which hides the trip "
+            "between the players. More is smoother over long distances."
+        );
+        ImGui::SeparatorText("Without the relay");
+        ImGui::TextWrapped(
+            "The host forwards this UDP port on their router to their computer; the others type "
+            "the host's public address."
+        );
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+        if (ImGui::InputInt("Port", &online.directPort)) {
+            online.directPort = SDL_clamp(online.directPort, 1, 65535);
+        }
+
+        if (PanelButton("Host on this port", scale, true)) {
+            ChooseOnline(MAIN_MENU_CHOICE_HOST_DIRECT, "Host on this port");
+        }
+
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        ImGui::InputTextWithHint(
+            "##address",
+            "The host's address",
+            online.directAddress,
+            sizeof(online.directAddress)
+        );
+        if (PanelButton("Join at this address", scale, online.directAddress[0] != '\0')) {
+            ChooseOnline(MAIN_MENU_CHOICE_JOIN_DIRECT, "Join at this address");
+        }
+    }
+
+    if (f_MainMenu.problem[0] != '\0') {
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Text, PROBLEM_COLOR);
+        ImGui::TextWrapped("%s", f_MainMenu.problem);
+        ImGui::PopStyleColor();
+    }
+
+    ImGui::Spacing();
+    if (PanelButton("Back", scale, true) || IsBackPressed()) {
+        GoTo(Page::Home, "Multiplayer");
+    }
+}
+
+// Who has joined, with the empty places
+void LayOutPlayers() {
+    const MainMenuLobby &lobby = f_MainMenu.lobby;
+
+    ImGui::SeparatorText("Players");
+    if (lobby.playerCount == 0) {
+        ImGui::TextDisabled("Waiting to hear from the host");
+        return;
+    }
+
+    for (int i = 0; i < MAIN_MENU_PLAYER_MAX; i++) {
+        if (i >= lobby.playerCount) {
+            ImGui::TextDisabled("Player %d  -  open", i + 1);
+        }
+        else if (i == 0 && lobby.playerIndex == 0) {
+            ImGui::Text("Player 1  -  host, you");
+        }
+        else if (i == 0) {
+            ImGui::Text("Player 1  -  host");
+        }
+        else if (i == lobby.playerIndex) {
+            ImGui::Text("Player %d  -  you", i + 1);
+        }
+        else {
+            ImGui::Text("Player %d", i + 1);
+        }
+    }
+}
+
+void LayOutLobby(float scale) {
+    const MainMenuLobby &lobby = f_MainMenu.lobby;
+    const char *leave = lobby.isHost ? "Cancel" : "Leave";
+
+    if (lobby.isHost && lobby.isRelayed) {
+        ImGui::SeparatorText("Hosting");
+        if (!lobby.isOpen) {
+            ImGui::TextWrapped("Opening a room on %s...", lobby.where);
+        }
+        else {
+            ImGui::TextUnformatted("Give the others this room code:");
+            ImGui::PushFont(nullptr, CODE_TEXT_SIZE);
+            ImGui::TextUnformatted(lobby.roomCode);
+            ImGui::PopFont();
+            ImGui::SameLine();
+            ImGui::SetCursorPosY(
+                ImGui::GetCursorPosY() + ((CODE_TEXT_SIZE - PANEL_TEXT_SIZE) * scale * 0.5f)
+            );
+            if (ImGui::Button("Copy")) {
+                (void)SDL_SetClipboardText(lobby.roomCode);
+                f_MainMenu.copiedAt = SDL_GetTicks();
+            }
+
+            if (f_MainMenu.copiedAt != 0 && SDL_GetTicks() - f_MainMenu.copiedAt < COPIED_MS) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("Copied");
+            }
+        }
+    }
+    else if (lobby.isHost) {
+        ImGui::SeparatorText("Hosting");
+        ImGui::TextWrapped(
+            "Hosting on UDP port %d. The others join at this computer's public address, with the "
+            "port forwarded to it on the router.",
+            lobby.port
+        );
+    }
+    else {
+        ImGui::SeparatorText("Joining");
+        if (lobby.isRelayed && !lobby.isOpen) {
+            ImGui::TextWrapped("Joining room %s on %s...", lobby.roomCode, lobby.where);
+        }
+        else if (lobby.isRelayed) {
+            ImGui::TextWrapped(
+                "In room %s. Waiting for the host to start the game.",
+                lobby.roomCode
+            );
+        }
+        else if (!lobby.isOpen) {
+            ImGui::TextWrapped("Joining %s...", lobby.where);
+        }
+        else {
+            ImGui::TextWrapped("Joined %s. Waiting for the host to start the game.", lobby.where);
+        }
+    }
+
+    LayOutPlayers();
+    ImGui::Spacing();
+    if (lobby.isHost) {
+        if (PanelButton("Start the game", scale, lobby.playerCount > 1)) {
+            f_MainMenu.choice = MAIN_MENU_CHOICE_START_ONLINE;
+        }
+
+        if (lobby.playerCount <= 1) {
+            ImGui::SetItemTooltip("Waiting for another player to join");
+        }
+    }
+
+    if (PanelButton(leave, scale, true) || IsBackPressed()) {
+        f_MainMenu.choice = MAIN_MENU_CHOICE_LEAVE_LOBBY;
+    }
+}
+
+// The Multiplayer and lobby pages' panel, below the title
+void LayOutPanel(float width, float height, float scale) {
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+    const float panelWidth = SDL_min(PANEL_WIDTH * scale, width);
+
+    ImGui::SetNextWindowPos(
+        ImVec2(width * 0.5f, height * PANEL_TOP_SHARE),
+        ImGuiCond_Always,
+        ImVec2(0.5f, 0.0f)
+    );
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(panelWidth, 0.0f),
+        ImVec2(panelWidth, height * PANEL_HEIGHT_SHARE)
+    );
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.07f, 0.13f, 0.90f));
+    // Lighter than the home page's, to stand out on the panel
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.30f, 0.52f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.42f, 0.70f, 1.0f));
+    if (ImGui::Begin("Online", nullptr, flags)) {
+        ImGui::PushFont(nullptr, PANEL_TEXT_SIZE);
+        if (f_MainMenu.page == Page::Multiplayer) {
+            LayOutMultiplayer(scale);
+        }
+        else {
+            LayOutLobby(scale);
+        }
+
+        ImGui::PopFont();
+    }
+
+    ImGui::End();
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
+}
+
 void LayOutButtons(float width, float height, float scale) {
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_AlwaysAutoResize;
 
-    ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.40f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, BUTTON_GAP * scale));
+    // The home page's buttons stand apart in a column; the panel's sit closer
+    const ImVec2 spacing = (f_MainMenu.page == Page::Home) ? ImVec2(0.0f, BUTTON_GAP * scale) :
+                                                             ImVec2(8.0f * scale, 8.0f * scale);
+
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, spacing);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f * scale);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.08f, 0.16f, 0.30f, 0.85f));
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.18f, 0.36f, 0.62f, 0.95f));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.24f, 0.46f, 0.78f, 1.0f));
-    if (ImGui::Begin("Main menu", nullptr, flags)) {
-        // The cursor starts on the first button, shown, so that a controller
-        // can choose at once; the mouse hides it, as ImGui does
-        if (f_MainMenu.isFocusDue) {
-            ImGui::SetKeyboardFocusHere();
-            ImGui::SetNavCursorVisible(true);
-            f_MainMenu.isFocusDue = false;
+    if (f_MainMenu.page == Page::Home) {
+        ImGui::SetNextWindowPos(
+            ImVec2(width * 0.5f, height * 0.40f),
+            ImGuiCond_Always,
+            ImVec2(0.5f, 0.0f)
+        );
+        if (ImGui::Begin("Main menu", nullptr, flags)) {
+            LayOutHome(scale);
         }
 
-        if (MenuButton("Single player", scale, true)) {
-            f_MainMenu.choice = MAIN_MENU_CHOICE_SINGLE_PLAYER;
-        }
-
-        ImGui::SetItemDefaultFocus();
-        if (MenuButton("Multiplayer", scale, false)) {
-            f_MainMenu.choice = MAIN_MENU_CHOICE_MULTIPLAYER;
-        }
-
-        ImGui::SetItemTooltip("Online play's lobby comes next");
-        if (MenuButton("Settings", scale, true)) {
-            f_MainMenu.choice = MAIN_MENU_CHOICE_SETTINGS;
-        }
-
-        if (MenuButton("Quit", scale, true)) {
-            f_MainMenu.choice = MAIN_MENU_CHOICE_QUIT;
-        }
+        ImGui::End();
+    }
+    else {
+        LayOutPanel(width, height, scale);
     }
 
-    ImGui::End();
+    // A label that wasn't drawn, or was disabled, isn't waited for
+    f_MainMenu.focusLabel = nullptr;
     ImGui::PopStyleColor(3);
     ImGui::PopStyleVar(2);
 }
@@ -134,7 +496,14 @@ void LayOutMainMenu(uint32_t width, uint32_t height, bool isCovered) {
     ImDrawList *drawList = ImGui::GetBackgroundDrawList();
 
     DrawBackground(drawList, w, h);
-    DrawCentredText(drawList, w, h * 0.13f, TITLE_SIZE * scale, IM_COL32(255, 255, 255, 255), "Mario Golf");
+    DrawCentredText(
+        drawList,
+        w,
+        h * 0.13f,
+        TITLE_SIZE * scale,
+        IM_COL32(255, 255, 255, 255),
+        "Mario Golf"
+    );
     DrawCentredText(
         drawList,
         w,
@@ -163,7 +532,8 @@ void OpenMainMenu(const char *version) {
 
     SDL_snprintf(f_MainMenu.version, sizeof(f_MainMenu.version), "%s", version);
     f_MainMenu.choice = MAIN_MENU_CHOICE_NONE;
-    f_MainMenu.isFocusDue = true;
+    f_MainMenu.page = Page::Home;
+    f_MainMenu.focusLabel = "Single player";
     f_MainMenu.isOpen = true;
 }
 
@@ -186,4 +556,39 @@ MainMenuChoice TakeMainMenuChoice(void) {
 
     f_MainMenu.choice = MAIN_MENU_CHOICE_NONE;
     return choice;
+}
+
+void SetMainMenuOnline(const MainMenuOnline *online, const char *builtInRelay) {
+    f_MainMenu.online = *online;
+    SDL_strlcpy(f_MainMenu.builtInRelay, builtInRelay, sizeof(f_MainMenu.builtInRelay));
+}
+
+void GetMainMenuOnline(MainMenuOnline *online) {
+    *online = f_MainMenu.online;
+}
+
+void ShowMainMenuLobby(const MainMenuLobby *lobby) {
+    const bool canStart = lobby->isHost && lobby->playerCount > 1;
+    const bool couldStart = f_MainMenu.lobby.isHost && f_MainMenu.lobby.playerCount > 1;
+
+    if (f_MainMenu.page != Page::Lobby) {
+        f_MainMenu.copiedAt = 0;
+        GoTo(Page::Lobby, lobby->isHost ? "Cancel" : "Leave");
+    }
+    // Once the host can start, the cursor goes to the start
+    else if (canStart && !couldStart) {
+        f_MainMenu.focusLabel = "Start the game";
+    }
+
+    f_MainMenu.lobby = *lobby;
+}
+
+void LeaveMainMenuLobby(const char *problem) {
+    SDL_strlcpy(
+        f_MainMenu.problem,
+        (problem != nullptr) ? problem : "",
+        sizeof(f_MainMenu.problem)
+    );
+    GoTo(Page::Multiplayer, f_MainMenu.chosenLabel);
+    SDL_zero(f_MainMenu.lobby);
 }

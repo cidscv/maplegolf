@@ -106,28 +106,25 @@ set_property(SOURCE platform/main.c APPEND PROPERTY
     COMPILE_DEFINITIONS "MG64_DEFAULT_RELAY=\"${MG64_DEFAULT_RELAY}\""
 )
 
-# The Windows build's zip, for players: the program, a readme, and
-# shortcuts that host and join online games. The text files get Windows'
-# line ends, which cmd needs of a batch file.
+# The Windows build's zip, for players: the program and a readme, with
+# Windows' line ends, for Notepad.
 if(WIN32)
     set(package_dir "${CMAKE_CURRENT_BINARY_DIR}/package/mariogolf64")
     set(package_sources "${PROJECT_SOURCE_DIR}/port/package/windows")
-    # With a relay, the shortcuts make and join rooms by code; without, the
-    # host forwards a port, and the others type its address
+    # With a relay, the readme tells how to make and join rooms by code;
+    # without, how the host forwards a port, and the others type its address
     if(MG64_DEFAULT_RELAY STREQUAL "")
-        set(MG64_PACKAGE_USES_RELAY 0)
         file(READ "${PROJECT_SOURCE_DIR}/port/package/windows/online-direct.txt" MG64_PACKAGE_ONLINE_STEPS)
     else()
-        set(MG64_PACKAGE_USES_RELAY 1)
         file(READ "${PROJECT_SOURCE_DIR}/port/package/windows/online-relay.txt" MG64_PACKAGE_ONLINE_STEPS)
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${PROJECT_SOURCE_DIR}/port/package/windows/online-direct.txt"
         "${PROJECT_SOURCE_DIR}/port/package/windows/online-relay.txt"
     )
-    foreach(file IN ITEMS "README.txt" "Host an online game.bat" "Join an online game.bat")
-        configure_file("${package_sources}/${file}" "${package_dir}/${file}" @ONLY NEWLINE_STYLE CRLF)
-    endforeach()
+    # Made afresh, so that nothing an older build packed stays
+    file(REMOVE_RECURSE "${package_dir}")
+    configure_file("${package_sources}/README.txt" "${package_dir}/README.txt" @ONLY NEWLINE_STYLE CRLF)
     add_custom_target(mg64_windows_zip
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:mariogolf64>" "${package_dir}/"
         # The debug information is most of the program's size, and players

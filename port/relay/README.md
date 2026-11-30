@@ -74,8 +74,9 @@ sudo ufw allow 27064/udp
 
 ## Point the game at it
 
-The game uses the relay whose address it was built with, and `--relay
-HOST[:PORT]` uses another:
+The game uses the relay whose address it was built with, unless the relay
+server field on the Multiplayer page, or `--relay HOST[:PORT]` on the
+command line, names another:
 
 ```sh
 cmake --preset windows-mingw -DMG64_DEFAULT_RELAY=relay.example.com
@@ -83,9 +84,9 @@ cmake --preset windows-mingw -DMG64_DEFAULT_RELAY=relay.example.com
 
 The Release workflow builds the Windows zip with the address in the
 repository's `MG64_RELAY` variable, under Settings, Secrets and variables,
-Actions, Variables. With an address, the zip's shortcuts make and join
-rooms by code; without one, the host forwards a port, and the others type
-the host's address.
+Actions, Variables. With an address, players make and join rooms by code
+straight away; without one, they type a relay's address first, or the
+host forwards a port, and the others type the host's address.
 
 ## Update it
 

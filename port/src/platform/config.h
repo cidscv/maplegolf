@@ -37,6 +37,11 @@
 #define CONFIG_WINDOW_SIZE_MAX 16384
 // How far from the origin the window may be placed
 #define CONFIG_WINDOW_POSITION_LIMIT 65536
+// Room for an online address, name:port, and its NUL
+#define CONFIG_ADDRESS_SIZE 256
+#define CONFIG_DEFAULT_PORT 27064
+#define CONFIG_DEFAULT_INPUT_DELAY 3
+#define CONFIG_INPUT_DELAY_MAX 30
 
 typedef enum PresentChoice {
     PRESENT_MAILBOX, // The newest frame at each refresh, or else VSYNC
@@ -95,6 +100,12 @@ typedef struct Config {
     int windowY;
     bool pausesWhenUnfocused;
     int volume; // From 0 to CONFIG_VOLUME_MAX
+    // Online: the relay server, empty for the build's own; the address last
+    // joined straight; the port to host on straight; and the input delay
+    char relayAddress[CONFIG_ADDRESS_SIZE];
+    char directAddress[CONFIG_ADDRESS_SIZE];
+    int directPort;
+    int inputDelay;
     PadBindings bindings;
 } Config;
 

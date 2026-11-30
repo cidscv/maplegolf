@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "net_protocol.h"
+#include "relay_protocol.h"
 
 #define NETPLAY_DEFAULT_PORT 27064
 #define NETPLAY_DEFAULT_INPUT_DELAY 3
@@ -28,9 +29,10 @@ typedef struct NetplayOptions {
     // or NULL to connect straight to the host
     const char *relayAddress;
     const char *roomCode; // Through a relay, the room to join, or NULL to host
-    // For a host through a relay: shows the room's code, for the others
-    void (*showRoomCode)(const char *code);
-    int playerCount; // For a host: the players, itself included, to wait for
+    // For a host: the players, itself included, that start the session once
+    // they've joined; or, when the host chooses when to start, the most
+    int playerCount;
+    bool isStartChosen; // For a host: whether its wait chooses when to start
     int inputDelay; // For a host: in the game's frames
     // Which every player's must match, or the games would differ
     uint32_t romChecksum;
@@ -38,7 +40,33 @@ typedef struct NetplayOptions {
     // For a host: the save that every player's game starts from
     const uint8_t *save;
     uint32_t saveSize; // 0 for none
+    // How long to wait for news between asks of the wait, in milliseconds;
+    // 0 when the wait takes its own time, as a menu's frame does
+    int waitMs;
 } NetplayOptions;
+
+// Who has gathered while a session waits to start, for a lobby to show
+typedef struct NetplayLobby {
+    bool isHost;
+    // For a host, whether guests can come: it listens, or the relay has
+    // made its room; for a guest, whether it's reached the host
+    bool isOpen;
+    char roomCode[RELAY_CODE_LENGTH + 1]; // For a host through a relay, once open
+    int playerCount; // Players gathered, the host included; 0 while unknown
+    int playerIndex; // The local player's place among them, the host's 0
+} NetplayLobby;
+
+typedef enum NetplayWaitAnswer {
+    NETPLAY_WAIT_ON,
+    NETPLAY_WAIT_STOP, // Give up the session
+    NETPLAY_WAIT_START, // For a host that chooses: start with who's here
+} NetplayWaitAnswer;
+
+// Asked between waits for news while the session gathers
+typedef NetplayWaitAnswer (*NetplayWait)(const NetplayLobby *lobby);
+
+// A wait for news that suits a wait that takes no time of its own
+#define NETPLAY_WAIT_MS 50
 
 // The game's frames between checks that the games' states are the same
 #define NETPLAY_CHECK_FRAMES 30
@@ -53,10 +81,11 @@ typedef enum NetplayFrame {
 // Fills in the local player's controller for a frame
 typedef void (*TakeLocalPad)(long frame, NetPad *pad);
 
-// Hosts or joins a session, as the options say, and waits until every player
-// has joined, asking shouldStop between waits. Logs why and gives false if it
-// can't, or if shouldStop says to stop.
-bool StartNetplay(const NetplayOptions *options, bool (*shouldStop)(void));
+// Hosts or joins a session, as the options say, and waits until it starts,
+// asking wait between waits. A host starts once the players have joined, or
+// when wait says to, with another player at least, if it chooses. Logs why
+// and gives false if it can't, or if wait says to stop.
+bool StartNetplay(const NetplayOptions *options, NetplayWait wait);
 
 // Leaves the session, if there is one
 void StopNetplay(void);
@@ -89,9 +118,6 @@ const uint8_t *GetNetplaySave(uint32_t *size);
 // the host compares every player's.
 void NoteNetplayState(long frame, const uint64_t *hashes, int count);
 
-// Where the games went their separate ways: the first frame found to differ,
-// the first player whose state differs from the host's, and a bit for each
-// hash that differs. Gives false if they haven't.
 // Whether the connection to the relay server went, which ends the session
 // as a player leaving does
 bool HasNetplayLostRelay(void);
@@ -100,6 +126,9 @@ bool HasNetplayLostRelay(void);
 // or if the player stopped it
 const char *GetNetplayProblem(void);
 
+// Where the games went their separate ways: the first frame found to differ,
+// the first player whose state differs from the host's, and a bit for each
+// hash that differs. Gives false if they haven't.
 bool GetNetplayDesync(long *frame, int *playerIndex, uint16_t *differences);
 
 #endif

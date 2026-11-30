@@ -36,7 +36,9 @@ Everyone needs this same build of the port and the same ROM; the game
 turns away anyone whose differ.
 
 @MG64_PACKAGE_ONLINE_STEPS@
-The game starts when everyone has joined.
+The Multiplayer page remembers the relay server and the host's address
+for next time. Under Advanced, the input delay, which the host chooses,
+trades a little lag on each press for smoother play over long distances.
 
 The game plays from the host's save; nobody else's save changes. Each
 player plays with their own controller or keyboard, as players 1 to 4 in

@@ -51,6 +51,10 @@ static bool IsSameConfig(const Config *a, const Config *b) {
         a->windowY == b->windowY &&
         a->pausesWhenUnfocused == b->pausesWhenUnfocused &&
         a->volume == b->volume &&
+        SDL_strcmp(a->relayAddress, b->relayAddress) == 0 &&
+        SDL_strcmp(a->directAddress, b->directAddress) == 0 &&
+        a->directPort == b->directPort &&
+        a->inputDelay == b->inputDelay &&
         SDL_memcmp(&a->bindings, &b->bindings, sizeof(a->bindings)) == 0;
 }
 
@@ -86,6 +90,9 @@ static void TestDefaults(void) {
     EXPECT(!config.hasWindowPosition);
     EXPECT(config.pausesWhenUnfocused);
     EXPECT(config.volume == 100);
+    EXPECT(config.relayAddress[0] == '\0' && config.directAddress[0] == '\0');
+    EXPECT(config.directPort == 27064);
+    EXPECT(config.inputDelay == 3);
     EXPECT(SDL_memcmp(&config.bindings, &bindings, sizeof(bindings)) == 0);
 }
 
@@ -139,6 +146,10 @@ static void TestEverySettingReadsBack(void) {
     written.windowY = CONFIG_WINDOW_POSITION_LIMIT;
     written.pausesWhenUnfocused = false;
     written.volume = 0;
+    SDL_strlcpy(written.relayAddress, "relay.example.com:4000", sizeof(written.relayAddress));
+    SDL_strlcpy(written.directAddress, "[::1]:27065", sizeof(written.directAddress));
+    written.directPort = 65535;
+    written.inputDelay = CONFIG_INPUT_DELAY_MAX;
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {
         ClearPadSources(&written.bindings, (PadControl)control);
     }
@@ -196,6 +207,27 @@ static void TestEverySettingReadsBack(void) {
 
 // --- Each setting's values ---
 
+// An online address reads as given, up to its room
+static void TestOnlineAddresses(void) {
+    char line[CONFIG_ADDRESS_SIZE + 16];
+    Config config;
+    int length;
+
+    EXPECT(AcceptsSetting("online", "relay = relay.example.com:27064", &config));
+    EXPECT(SDL_strcmp(config.relayAddress, "relay.example.com:27064") == 0);
+    EXPECT(AcceptsSetting("online", "relay =", &config) && config.relayAddress[0] == '\0');
+    length = SDL_snprintf(line, sizeof(line), "address = ");
+    while (length < (int)sizeof("address = ") - 1 + CONFIG_ADDRESS_SIZE) {
+        line[length++] = 'a';
+    }
+
+    line[length] = '\0';
+    EXPECT(!AcceptsSetting("online", line, &config));
+    line[length - 1] = '\0';
+    EXPECT(AcceptsSetting("online", line, &config));
+    EXPECT(SDL_strlen(config.directAddress) == CONFIG_ADDRESS_SIZE - 1);
+}
+
 static void TestBooleans(void) {
     Config config;
 
@@ -227,6 +259,10 @@ static void TestIntegerLimits(void) {
     EXPECT(!AcceptsSetting("video", "resolution = 4321", &config));
     EXPECT(AcceptsSetting("audio", "volume = 0", &config) && config.volume == 0);
     EXPECT(AcceptsSetting("audio", "volume = 100", &config) && config.volume == 100);
+    EXPECT(!AcceptsSetting("online", "port = 0", &config));
+    EXPECT(!AcceptsSetting("online", "port = 65536", &config));
+    EXPECT(!AcceptsSetting("online", "input_delay = 31", &config));
+    EXPECT(AcceptsSetting("online", "input_delay = 0", &config) && config.inputDelay == 0);
     EXPECT(!AcceptsSetting("audio", "volume = 101", &config));
     EXPECT(!AcceptsSetting("audio", "volume = 5x", &config));
     EXPECT(!AcceptsSetting("audio", "volume = 99999999999999999999", &config));
@@ -603,6 +639,7 @@ int main(void) {
     TestDefaults();
     TestDefaultsReadBack();
     TestEverySettingReadsBack();
+    TestOnlineAddresses();
     TestBooleans();
     TestIntegerLimits();
     TestWindowSizeLimits();
