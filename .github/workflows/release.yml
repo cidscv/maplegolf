@@ -55,14 +55,14 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build glslang-tools pkg-config python3 mingw-w64
 
-      # The relay server's address, from the repository's MG64_RELAY
-      # variable, for room codes; without one, players connect straight
-      # to the host (see port/relay/README.md)
+      # The relay server's address for room codes is the build's default,
+      # unless the repository's MG64_RELAY variable gives another (see
+      # port/relay/README.md)
       - name: Build the zip
         env:
           MG64_RELAY: ${{ vars.MG64_RELAY }}
         run: |
-          cmake --preset windows-mingw "-DMG64_DEFAULT_RELAY=${MG64_RELAY}"
+          cmake --preset windows-mingw ${MG64_RELAY:+"-DMG64_DEFAULT_RELAY=${MG64_RELAY}"}
           cmake --build --preset windows-mingw --target mg64_windows_zip
           mv build/pc/windows-mingw/mariogolf64-windows.zip \
             "mariogolf64-windows-${GITHUB_REF_NAME}.zip"

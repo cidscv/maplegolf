@@ -98,10 +98,10 @@ target_link_libraries(mariogolf64 PRIVATE
     mg64_gu
     SDL3::SDL3
 )
-# The relay server that online games use for room codes, unless --relay
-# names another: "name" or "name:port". Empty for none, when only --relay
-# or playing straight between games works.
-set(MG64_DEFAULT_RELAY "" CACHE STRING "The relay server's address that the program uses by default")
+# The relay server that online games use for room codes, unless the
+# Multiplayer page or --relay names another: "name" or "name:port". Empty
+# for none, when only a typed relay or playing straight between games works.
+set(MG64_DEFAULT_RELAY "relay.norlandit.ca" CACHE STRING "The relay server's address that the program uses by default")
 set_property(SOURCE platform/main.c APPEND PROPERTY
     COMPILE_DEFINITIONS "MG64_DEFAULT_RELAY=\"${MG64_DEFAULT_RELAY}\""
 )
