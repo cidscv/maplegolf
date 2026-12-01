@@ -57,6 +57,8 @@ typedef struct MenuSettings {
     bool isAlwaysNight;
     bool hasClearSkies;
     bool hasEasyShot;
+    bool hasTapIn;
+    bool canSkipFlight;
     MenuBindings bindings;
 } MenuSettings;
 

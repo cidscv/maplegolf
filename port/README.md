@@ -208,6 +208,15 @@ keeps each choice in the `[enhancements]` settings:
 - **Clear skies**: no wind and no rain, from the next hole.
 - **Easy shot**: the swing's last press, its impact, makes itself on the
   mark, whatever you press; the power press is still yours.
+- **Tap-in**: with the putter, within 5 feet of the cup, the press that
+  starts the swing takes the stroke, and the ball drops in. It counts as a
+  stroke and a putt, as any putt. A best shot's replay repeats it: the record marks
+  it with a power frame that the game never writes, -1.
+- **Skip the ball's flight**: A, as the ball flies or rolls, steps it on
+  at once to where it stops, through the same physics, then shows where it
+  came to rest. Near the cup, within 10 feet, it plays on as usual, so a
+  ball holing, or just missing, shows. Online, any player's A skips for
+  everyone.
 
 They change the hole's conditions after the game has drawn its random
 wind and rain, so the game takes the same random numbers either way; with

@@ -468,6 +468,22 @@ static Boolean f_IsReplayRequested = FALSE;
 static s32 f_StateEventFrame = 0;
 // Whether the swing animation has started while the impact is set
 static Boolean f_IsSwingAnimationStarted = FALSE;
+
+#ifdef TARGET_PC
+// The port's tap-in: whether the stroke under way holes the ball by itself
+static Boolean f_IsTapIn = FALSE;
+
+// A recorded shot's powerGaugeFrame for a tap-in, which no gauge frame is
+#    define RECORDED_TAP_IN (-1)
+// A tap-in's reach from the cup, in course units
+#    define TAP_IN_DISTANCE_MAX (5 * UNITS_PER_FOOT)
+// Skipping the ball's flight stops this near the cup, across and above, for
+// what happens there to show
+#    define SKIP_CUP_DISTANCE (10 * UNITS_PER_FOOT)
+#    define SKIP_CUP_HEIGHT (3 * UNITS_PER_YARD)
+// The most steps that a skip takes, past any shot's
+#    define SKIP_STEPS_MAX (30 * 60 * 5)
+#endif
 // How many frames before the impact a short putt's swing slows to
 // f_PuttSwingSpeed, or 0
 static s32 f_PuttSlowdownLead = 0;
@@ -504,6 +520,32 @@ static s32 f_UnusedDebugHoleIndex;
 // frames in
 static s32 f_SkippedSwingFrames;
 static ShotSource f_ShotSource;
+
+#ifdef TARGET_PC
+// Whether the player's next stroke, with the putter, is a tap-in: with the
+// port's option, within its reach of the cup
+static Boolean IsTapInDue(s32 playerIndex) {
+    const Player *player = &g_Players[playerIndex];
+
+    return osPcHasGameOption(OS_PC_OPTION_TAP_IN) &&
+        f_ShotSource == SHOT_SOURCE_PLAYER &&
+        (GetSelectedClub()->surfaceMask & CLUB_SURFACE_GREEN) &&
+        (f32)IntLength2D(
+            player->ballPosition[AXIS_X] - g_HoleSetup.cupPosition[AXIS_X],
+            player->ballPosition[AXIS_Z] - g_HoleSetup.cupPosition[AXIS_Z]
+        ) <= TAP_IN_DISTANCE_MAX;
+}
+
+// Whether the ball is near enough the cup that skipping the flight should
+// stop, for its holing, or its missing, to show
+static Boolean IsBallNearCup(const BallSimulation *simulation) {
+    return (f32)IntLength2D(
+               simulation->position[AXIS_X] - g_HoleSetup.cupPosition[AXIS_X],
+               simulation->position[AXIS_Z] - g_HoleSetup.cupPosition[AXIS_Z]
+           ) < SKIP_CUP_DISTANCE &&
+        (f32)Abs(simulation->position[AXIS_Y] - g_HoleSetup.cupPosition[AXIS_Y]) < SKIP_CUP_HEIGHT;
+}
+#endif
 static s32 f_TurnTimerStart; // Nothing reads it
 // The shot preview's matrices, by draw buffer
 static Mtx f_ShotPreviewMatrices[DRAW_BUFFER_COUNT][SHOT_PREVIEW_STEPS_MAX];
@@ -2365,7 +2407,13 @@ void RecordHoleOut(s32 playerIndex) {
         record->noiseSeed = g_Players[playerIndex].noiseSeed;
         record->hole = g_HoleSetup;
         record->shots[shotIndex].heading = g_CurrentShot.heading;
+#ifdef TARGET_PC
+        // A tap-in, for the replay to repeat
+        record->shots[shotIndex].powerGaugeFrame =
+            f_IsTapIn ? RECORDED_TAP_IN : g_CurrentShot.powerGaugeFrame;
+#else
         record->shots[shotIndex].powerGaugeFrame = g_CurrentShot.powerGaugeFrame;
+#endif
         record->shots[shotIndex].impactGaugeFrame = g_CurrentShot.impactGaugeFrame;
         record->shots[shotIndex].shotMode = g_CurrentShot.shotMode;
         record->shots[shotIndex].clubSlot = g_CurrentShot.clubSlot;
@@ -2392,7 +2440,13 @@ void RecordRingShotHole(s32 playerIndex) {
         record->noiseSeed = g_Players[playerIndex].noiseSeed;
         record->hole = g_HoleSetup;
         record->shots[shotIndex].heading = g_CurrentShot.heading;
+#ifdef TARGET_PC
+        // A tap-in, for the replay to repeat
+        record->shots[shotIndex].powerGaugeFrame =
+            f_IsTapIn ? RECORDED_TAP_IN : g_CurrentShot.powerGaugeFrame;
+#else
         record->shots[shotIndex].powerGaugeFrame = g_CurrentShot.powerGaugeFrame;
+#endif
         record->shots[shotIndex].impactGaugeFrame = g_CurrentShot.impactGaugeFrame;
         record->shots[shotIndex].shotMode = g_CurrentShot.shotMode;
         record->shots[shotIndex].clubSlot = g_CurrentShot.clubSlot;
@@ -4141,10 +4195,24 @@ void UpdateTurns(void) {
                 SetShotOffsetMarker(g_CurrentShot.offsetX, g_CurrentShot.offsetY);
                 f_ShotLaunch.offsetX = g_CurrentShot.offsetX;
                 f_ShotLaunch.offsetY = g_CurrentShot.offsetY;
+#ifdef TARGET_PC
+                // A tap-in's press that starts the gauge also stops it, and
+                // a recorded tap-in's replay stops it at once too
+                if ((f_ShotSource != SHOT_SOURCE_PLAYER) ?
+                        (g_ScriptedShot.powerGaugeFrame == g_CurrentShot.gaugeFrame ||
+                            g_ScriptedShot.powerGaugeFrame == RECORDED_TAP_IN) :
+                        ((g_TurnController.pressedButtons & A_BUTTON) || IsTapInDue(playerIndex))) {
+                    SoundId soundId;
+
+                    f_IsTapIn = IsTapInDue(playerIndex) ||
+                        (f_ShotSource != SHOT_SOURCE_PLAYER &&
+                            g_ScriptedShot.powerGaugeFrame == RECORDED_TAP_IN);
+#else
                 if ((f_ShotSource != SHOT_SOURCE_PLAYER) ?
                         (g_ScriptedShot.powerGaugeFrame == g_CurrentShot.gaugeFrame) :
                         (g_TurnController.pressedButtons & A_BUTTON)) {
                     SoundId soundId;
+#endif
 
                     g_CurrentShot.powerGaugeFrame = g_CurrentShot.gaugeFrame;
                     f_ShotLaunch.power = GetGaugeFramePower(g_CurrentShot.gaugeFrame);
@@ -4468,6 +4536,17 @@ void UpdateTurns(void) {
                     }
 
                     LaunchBallSimulation(&g_TurnBallSimulation, 0, &f_ShotLaunch);
+#ifdef TARGET_PC
+                    // A tap-in sits the ball on the cup, still, to drop in
+                    if (f_IsTapIn) {
+                        g_TurnBallSimulation.position[AXIS_X] = g_HoleSetup.cupPosition[AXIS_X];
+                        g_TurnBallSimulation.position[AXIS_Y] = g_HoleSetup.cupPosition[AXIS_Y];
+                        g_TurnBallSimulation.position[AXIS_Z] = g_HoleSetup.cupPosition[AXIS_Z];
+                        g_TurnBallSimulation.velocity[AXIS_X] = 0;
+                        g_TurnBallSimulation.velocity[AXIS_Y] = 0;
+                        g_TurnBallSimulation.velocity[AXIS_Z] = 0;
+                    }
+#endif
                     nextState = PLAYER_STATE_BALL_IN_FLIGHT;
                     if (f_ShotLaunch.impactTiming == 0 &&
                         f_ShotLaunch.power >= LAUNCH_POWER_MAX &&
@@ -4534,6 +4613,27 @@ void UpdateTurns(void) {
                         isCameraDone = UpdateFlightCamera(TRUE, g_TurnController.buttons);
                     }
                 }
+
+#ifdef TARGET_PC
+                // The port's skip: A steps the ball to where it stops, or to
+                // near the cup, for what happens there to show
+                if (osPcHasGameOption(OS_PC_OPTION_SKIP_FLIGHT) &&
+                    !IsReplayingShot() &&
+                    (g_MergedController.pressedButtons & A_BUTTON) &&
+                    !IsBallNearCup(&g_TurnBallSimulation)) {
+                    for (skipStep = 0; skipStep < SKIP_STEPS_MAX &&
+                        g_TurnBallSimulation.state != BALL_STATE_STOPPED &&
+                        !IsBallNearCup(&g_TurnBallSimulation);
+                        skipStep++) {
+                        StepBallSimulation(&g_TurnBallSimulation);
+                        TickStopwatches();
+                        isCameraDone = UpdateFlightCamera(TRUE, g_TurnController.buttons);
+                    }
+
+                    ResetShotEffects();
+                    ClearShotEffects(CLEAR_KIND_NICE_SHOT_BANNER);
+                }
+#endif
 
                 if (IsReplayingShot() || g_IsDebugEnabled) {
                     if (g_IsDebugEnabled) {

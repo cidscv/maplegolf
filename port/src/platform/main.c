@@ -822,7 +822,9 @@ static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu) {
 static u32 GameOptionsOf(const Config *config) {
     return (config->isAlwaysNight ? OS_PC_OPTION_ALWAYS_NIGHT : 0u) |
         (config->hasClearSkies ? OS_PC_OPTION_CLEAR_SKIES : 0u) |
-        (config->hasEasyShot ? OS_PC_OPTION_EASY_SHOT : 0u);
+        (config->hasEasyShot ? OS_PC_OPTION_EASY_SHOT : 0u) |
+        (config->hasTapIn ? OS_PC_OPTION_TAP_IN : 0u) |
+        (config->canSkipFlight ? OS_PC_OPTION_SKIP_FLIGHT : 0u);
 }
 
 // Asks the game to unlock everything in its save, if the menu's Cheats
@@ -853,6 +855,8 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
     settings->isAlwaysNight = config->isAlwaysNight;
     settings->hasClearSkies = config->hasClearSkies;
     settings->hasEasyShot = config->hasEasyShot;
+    settings->hasTapIn = config->hasTapIn;
+    settings->canSkipFlight = config->canSkipFlight;
     DescribeBindings(&config->bindings, &settings->bindings);
 }
 
@@ -1085,6 +1089,8 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
     f_Config.isAlwaysNight = settings->isAlwaysNight;
     f_Config.hasClearSkies = settings->hasClearSkies;
     f_Config.hasEasyShot = settings->hasEasyShot;
+    f_Config.hasTapIn = settings->hasTapIn;
+    f_Config.canSkipFlight = settings->canSkipFlight;
     // Online, every game plays by the host's, from the start
     if (!IsNetplayActive()) {
         osPcSetGameOptions(GameOptionsOf(&f_Config));

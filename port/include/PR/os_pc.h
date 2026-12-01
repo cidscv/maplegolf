@@ -145,6 +145,8 @@ void osPcEndGameFrame(void);
 #define OS_PC_OPTION_ALWAYS_NIGHT 0x1u /* Every hole in the night's colors */
 #define OS_PC_OPTION_CLEAR_SKIES 0x2u /* No wind and no rain */
 #define OS_PC_OPTION_EASY_SHOT 0x4u /* The swing's impact sets itself */
+#define OS_PC_OPTION_TAP_IN 0x8u /* A putt within 5 feet holes itself */
+#define OS_PC_OPTION_SKIP_FLIGHT 0x10u /* A skips the ball's flight */
 
 /* From the platform: the options that the game plays by from the end of
    its next frame */

@@ -262,6 +262,18 @@ void LayOutEnhancements(MenuSettings *settings) {
         &settings->hasEasyShot,
         "The swing's last press makes itself, perfectly"
     );
+    EnhancementRow(
+        "Tap-in",
+        "##tapin",
+        &settings->hasTapIn,
+        "With the putter, within 5 feet, one press holes it"
+    );
+    EnhancementRow(
+        "Skip the ball's flight",
+        "##skip",
+        &settings->canSkipFlight,
+        "A, as the ball flies, skips to where it stops"
+    );
     ImGui::EndTable();
 }
 

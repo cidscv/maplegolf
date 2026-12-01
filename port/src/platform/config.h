@@ -114,6 +114,8 @@ typedef struct Config {
     bool isAlwaysNight;
     bool hasClearSkies;
     bool hasEasyShot;
+    bool hasTapIn;
+    bool canSkipFlight;
     PadBindings bindings;
 } Config;
 
