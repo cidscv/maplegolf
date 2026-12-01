@@ -33,6 +33,8 @@ static char f_Names[NET_PLAYER_MAX][NET_NAME_SIZE];
 static char f_LocalName[NET_NAME_SIZE];
 // Through a relay, the room's code, once known
 static char f_RoomCode[RELAY_CODE_LENGTH + 1];
+// The host's options of the game's play
+static uint32_t f_GameOptions;
 static int f_InputDelay;
 static bool f_HasLinks;
 // A guest's link to the host, or for the host, each guest's, by player; -1
@@ -864,10 +866,12 @@ static bool AwaitGuests(
         start.as.start.playerIndex = (uint8_t)i;
         start.as.start.playerCount = (uint8_t)lobby.playerCount;
         start.as.start.inputDelay = (uint8_t)inputDelay;
+        start.as.start.gameOptions = options->gameOptions;
         Send(f_Links[i], &start);
     }
 
     FlushNetLinks();
+    f_GameOptions = options->gameOptions;
     return Begin(0, lobby.playerCount, inputDelay);
 }
 
@@ -1082,6 +1086,7 @@ static Joining HandleJoiningEvent(
                 message.as.start.playerIndex > 0 &&
                 *hasSave) {
                 SDL_memcpy(f_Names, lobby->names, sizeof(f_Names));
+                f_GameOptions = message.as.start.gameOptions;
                 (void)Begin(
                     message.as.start.playerIndex,
                     message.as.start.playerCount,
@@ -1417,6 +1422,10 @@ NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
     }
 
     return f_HasLeft[missing] ? NETPLAY_FRAME_LOST : NETPLAY_FRAME_WAITING;
+}
+
+uint32_t GetNetplayGameOptions(void) {
+    return f_GameOptions;
 }
 
 const uint8_t *GetNetplaySave(uint32_t *size) {

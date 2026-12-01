@@ -7,5 +7,9 @@
 
 void UnlockEverything(void);
 void GrantEveryTournamentPlace(void);
+#ifdef TARGET_PC
+void UnlockEverythingOnPc(void);
+int IsEverythingUnlockedOnPc(void);
+#endif
 
 #endif

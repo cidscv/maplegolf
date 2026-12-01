@@ -110,6 +110,10 @@ typedef struct Config {
     int directPort;
     bool isInputDelayAuto; // Whether a host chooses it from the round trips
     int inputDelay;
+    // Enhancements, which change how the game plays
+    bool isAlwaysNight;
+    bool hasClearSkies;
+    bool hasEasyShot;
     PadBindings bindings;
 } Config;
 

@@ -36,6 +36,9 @@ struct Menu {
     SettingsMenuRequest unconfirmedRequest;
     bool isConfirmFocusDue; // To put the cursor on the confirmation's Stay
     char notice[160]; // Shown over the game, menu or not, or empty
+    bool isUnlockAsked; // The Cheats page asks to confirm unlocking
+    bool isUnlockConfirmed; // For the program to take
+    bool isEverythingUnlocked; // The save has all that unlocking grants
     MenuSettings settings;
     MenuBindings defaultBindings;
     // The control that the next key, button or push binds, or -1
@@ -227,6 +230,87 @@ void LayOutGeneral(MenuSettings *settings) {
     ImGui::EndTable();
 }
 
+// A checkbox's row, with its explanation beneath
+void EnhancementRow(const char *label, const char *id, bool *value, const char *explanation) {
+    BeginRow(label);
+    ImGui::BeginDisabled(f_Menu.isOnline);
+    f_Menu.hasChanges |= ImGui::Checkbox(id, value);
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", explanation);
+}
+
+void LayOutEnhancements(MenuSettings *settings) {
+    if (f_Menu.isOnline) {
+        ImGui::TextWrapped("In an online game, every player plays by the host's enhancements.");
+    }
+
+    if (!BeginSettingsTable("enhancements")) {
+        return;
+    }
+
+    EnhancementRow("Always night", "##night", &settings->isAlwaysNight, "From the next hole");
+    EnhancementRow(
+        "Clear skies",
+        "##skies",
+        &settings->hasClearSkies,
+        "No wind or rain, from the next hole"
+    );
+    EnhancementRow(
+        "Easy shot",
+        "##easy",
+        &settings->hasEasyShot,
+        "The swing's last press makes itself, perfectly"
+    );
+    ImGui::EndTable();
+}
+
+void LayOutCheats() {
+    const bool canUnlock =
+        f_Menu.hasQuitButtons && !f_Menu.isOnline && !f_Menu.isEverythingUnlocked;
+
+    ImGui::TextWrapped(
+        "Unlocks every character and course in your save, Mario's Star too, and the Ring Shot "
+        "stars "
+        "and birdie badges that go with them. It can't be undone. The Game Boy Color characters "
+        "come "
+        "later, with the character creator."
+    );
+    ImGui::Spacing();
+    if (!f_Menu.isUnlockAsked) {
+        ImGui::BeginDisabled(!canUnlock);
+        if (ImGui::Button("Unlock everything...")) {
+            f_Menu.isUnlockAsked = true;
+        }
+
+        ImGui::EndDisabled();
+        if (!canUnlock) {
+            ImGui::SetItemTooltip(
+                f_Menu.isEverythingUnlocked ? "Everything is already unlocked in this save" :
+                    f_Menu.isOnline         ? "Not in an online game" :
+                                              "Start the game first"
+            );
+        }
+
+        return;
+    }
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Unlock everything in this save, for good?");
+    ImGui::SameLine();
+    if (ImGui::Button("Unlock")) {
+        f_Menu.isUnlockAsked = false;
+        f_Menu.isUnlockConfirmed = true;
+        // Done as the game goes on, so taken as done
+        f_Menu.isEverythingUnlocked = true;
+    }
+
+    ImGui::SameLine();
+    if (ImGui::Button("Not now")) {
+        f_Menu.isUnlockAsked = false;
+    }
+}
+
 // The N64's controls, in PadControl's order
 const char *const CONTROL_NAMES[MENU_CONTROL_COUNT] = {
     "A",
@@ -412,6 +496,14 @@ void LayOutControls(MenuSettings *settings) {
         "The keyboard and the first controller play player 1. Add binds the next key, "
         "button or push of a stick or trigger; Escape cancels."
     );
+    // At the top, where it's found at once, as a mistake may make the
+    // controls hard to use
+    if (ImGui::Button("Reset the controls to their defaults")) {
+        *bindings = f_Menu.defaultBindings;
+        f_Menu.capturedControl = -1;
+        f_Menu.hasChanges = true;
+    }
+
     ImGui::Spacing();
     if (ImGui::BeginTable(
             "controls",
@@ -478,13 +570,6 @@ void LayOutControls(MenuSettings *settings) {
         }
 
         ImGui::EndTable();
-    }
-
-    ImGui::Spacing();
-    if (ImGui::Button("Reset the controls to their defaults")) {
-        *bindings = f_Menu.defaultBindings;
-        f_Menu.capturedControl = -1;
-        f_Menu.hasChanges = true;
     }
 }
 
@@ -621,6 +706,16 @@ void LayOutMenu(uint32_t width, uint32_t height) {
                     ImGui::EndTabItem();
                 }
 
+                if (ImGui::BeginTabItem("Enhancements")) {
+                    LayOutEnhancements(&f_Menu.settings);
+                    ImGui::EndTabItem();
+                }
+
+                if (ImGui::BeginTabItem("Cheats")) {
+                    LayOutCheats();
+                    ImGui::EndTabItem();
+                }
+
                 if (ImGui::BeginTabItem("Controls")) {
                     LayOutControls(&f_Menu.settings);
                     ImGui::EndTabItem();
@@ -737,6 +832,7 @@ void OpenSettingsMenu(const MenuSettings *current) {
     f_Menu.settings = *current;
     f_Menu.hasChanges = false;
     f_Menu.unconfirmedRequest = SETTINGS_MENU_REQUEST_NONE;
+    f_Menu.isUnlockAsked = false;
     f_Menu.isFocusDue = true;
     f_Menu.isOpen = true;
 }
@@ -834,6 +930,17 @@ void DrawSettingsMenu(
 
 void SetSettingsMenuQuitButtons(bool isShown) {
     f_Menu.hasQuitButtons = isShown;
+}
+
+void SetSettingsMenuEverythingUnlocked(bool isUnlocked) {
+    f_Menu.isEverythingUnlocked = isUnlocked;
+}
+
+bool TakeSettingsMenuUnlock(void) {
+    const bool isConfirmed = f_Menu.isUnlockConfirmed;
+
+    f_Menu.isUnlockConfirmed = false;
+    return isConfirmed;
 }
 
 void SetMenuNotice(const char *notice) {

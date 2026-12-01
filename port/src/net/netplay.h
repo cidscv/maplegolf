@@ -51,6 +51,9 @@ typedef struct NetplayOptions {
     // For a host: the save that every player's game starts from
     const uint8_t *save;
     uint32_t saveSize; // 0 for none
+    // For a host: the options of the game's play, os_pc.h's, that every
+    // player's game plays by
+    uint32_t gameOptions;
     // How long to wait for news between asks of the wait, in milliseconds;
     // 0 when the wait takes its own time, as a menu's frame does
     int waitMs;
@@ -139,6 +142,10 @@ int FindMissingNetplayPlayer(long frame);
 // A player's controller for a frame, from any thread. Gives false if it
 // isn't here.
 bool GetNetplayPad(long frame, int playerIndex, NetPad *pad);
+
+// The options of the game's play that every player's game plays by, the
+// host's
+uint32_t GetNetplayGameOptions(void);
 
 // The save that every player's game starts from, which the host sent, or
 // NULL with size 0 for none. It lasts until StopNetplay.

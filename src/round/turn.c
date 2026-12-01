@@ -4242,10 +4242,21 @@ void UpdateTurns(void) {
                 SetShotOffsetMarker(g_CurrentShot.offsetX, g_CurrentShot.offsetY);
                 f_ShotLaunch.offsetX = g_CurrentShot.offsetX;
                 f_ShotLaunch.offsetY = g_CurrentShot.offsetY;
+#ifdef TARGET_PC
+                // With the port's easy shot, a player's impact sets itself on
+                // the mark, whatever they press
+                if (((f_ShotSource != SHOT_SOURCE_PLAYER) ?
+                            (g_CurrentShot.gaugeFrame == g_ScriptedShot.impactGaugeFrame) :
+                            osPcHasGameOption(OS_PC_OPTION_EASY_SHOT) ?
+                            (g_CurrentShot.gaugeFrame == GAUGE_IMPACT_FRAME) :
+                            (g_TurnController.pressedButtons & A_BUTTON)) ||
+                    g_CurrentShot.gaugeFrame >= LAST_IMPACT_GAUGE_FRAME) {
+#else
                 if (((f_ShotSource != SHOT_SOURCE_PLAYER) ?
                             (g_CurrentShot.gaugeFrame == g_ScriptedShot.impactGaugeFrame) :
                             (g_TurnController.pressedButtons & A_BUTTON)) ||
                     g_CurrentShot.gaugeFrame >= LAST_IMPACT_GAUGE_FRAME) {
+#endif
                     g_CurrentShot.impactGaugeFrame = g_CurrentShot.gaugeFrame;
                     f_ShotLaunch.impactTiming = g_CurrentShot.gaugeFrame - GAUGE_IMPACT_FRAME;
                     if (f_ShotLaunch.impactTiming > IMPACT_TIMING_MAX) {

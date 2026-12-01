@@ -138,6 +138,33 @@ void osPcPreempt(void);
    one, runs there on the game's thread: it may read the game's state, which
    nothing else changes until the next frame. */
 void osPcEndGameFrame(void);
+
+/* The port's options that change how the game plays, which the game's code
+   reads under TARGET_PC. Every player's game in an online session must play
+   by the same ones, as their states must stay the same. */
+#define OS_PC_OPTION_ALWAYS_NIGHT 0x1u /* Every hole in the night's colors */
+#define OS_PC_OPTION_CLEAR_SKIES 0x2u /* No wind and no rain */
+#define OS_PC_OPTION_EASY_SHOT 0x4u /* The swing's impact sets itself */
+
+/* From the platform: the options that the game plays by from the end of
+   its next frame */
+void osPcSetGameOptions(u32 options);
+/* From the game's thread: whether an option is on */
+int osPcHasGameOption(u32 option);
+
+/* Actions that the platform asks of the game, which its thread does at the
+   end of a frame */
+#define OS_PC_REQUEST_UNLOCK_EVERYTHING 0x1u
+void osPcRequestGameAction(u32 request);
+/* From the game's thread: whether the action was asked for, once */
+int osPcTakeGameRequest(u32 request);
+
+/* What the game tells the platform of itself at the end of each frame */
+#define OS_PC_STATUS_EVERYTHING_UNLOCKED 0x1u /* Its save has all that the unlock grants */
+/* From the game's thread: sets a status on or off */
+void osPcSetGameStatus(u32 status, int isOn);
+/* From the platform: whether a status is on */
+int osPcHasGameStatus(u32 status);
 void osPcSetGameFrameHook(void (*hook)(void));
 
 /* Tags that the game's display lists carry, in G_NOOP commands, for the

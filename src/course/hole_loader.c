@@ -553,6 +553,19 @@ NO_RESULT ChooseHoleConditions(void) {
             g_HoleSetup.conditions.isRaining = FALSE;
             g_HoleSetup.conditions.sceneColorIndex = SCENE_COLOR_INDEX_ROUND_END;
         }
+
+#ifdef TARGET_PC
+        // The port's options, after the draws above, so that the game takes
+        // the same random numbers either way
+        if (osPcHasGameOption(OS_PC_OPTION_CLEAR_SKIES)) {
+            g_HoleSetup.conditions.isRaining = FALSE;
+            g_HoleSetup.conditions.windSpeed = 0;
+        }
+
+        if (osPcHasGameOption(OS_PC_OPTION_ALWAYS_NIGHT)) {
+            g_HoleSetup.conditions.sceneColorIndex = SCENE_COLOR_INDEX_SUDDEN_DEATH;
+        }
+#endif
     }
 
     if (g_GameState.isRoundContinued) {

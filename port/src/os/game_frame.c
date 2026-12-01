@@ -1,18 +1,59 @@
 /*
- * The end of each of the game's frames, where the platform's hook runs.
+ * The end of each of the game's frames, where the platform's hook runs, and
+ * where the port's options for the game's play take effect.
  */
 
 #include <ultra64.h>
 
 static void (*volatile f_GameFrameHook)(void);
+// The options that the game plays by, which only the game's thread reads,
+// and those that the platform set for the next frame's end
+static u32 f_GameOptions;
+static u32 f_PendingGameOptions;
+// The actions that the platform has asked of the game's thread
+static u32 f_GameRequests;
+// What the game has told the platform of itself
+static u32 f_GameStatus;
 
 void osPcSetGameFrameHook(void (*hook)(void)) {
     f_GameFrameHook = hook;
 }
 
+void osPcSetGameOptions(u32 options) {
+    __atomic_store_n(&f_PendingGameOptions, options, __ATOMIC_RELEASE);
+}
+
+int osPcHasGameOption(u32 option) {
+    return (f_GameOptions & option) != 0;
+}
+
+void osPcRequestGameAction(u32 request) {
+    (void)__atomic_fetch_or(&f_GameRequests, request, __ATOMIC_ACQ_REL);
+}
+
+int osPcTakeGameRequest(u32 request) {
+    return (__atomic_fetch_and(&f_GameRequests, ~request, __ATOMIC_ACQ_REL) & request) != 0;
+}
+
+void osPcSetGameStatus(u32 status, int isOn) {
+    if (isOn) {
+        (void)__atomic_fetch_or(&f_GameStatus, status, __ATOMIC_RELEASE);
+    }
+    else {
+        (void)__atomic_fetch_and(&f_GameStatus, ~status, __ATOMIC_RELEASE);
+    }
+}
+
+int osPcHasGameStatus(u32 status) {
+    return (__atomic_load_n(&f_GameStatus, __ATOMIC_ACQUIRE) & status) != 0;
+}
+
 void osPcEndGameFrame(void) {
     void (*hook)(void) = f_GameFrameHook;
 
+    // Between frames, so that a change takes effect at the same frame on
+    // every player's machine, as the platform sets it there
+    f_GameOptions = __atomic_load_n(&f_PendingGameOptions, __ATOMIC_ACQUIRE);
     if (hook != NULL) {
         hook();
     }

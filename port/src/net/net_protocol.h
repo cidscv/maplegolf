@@ -28,7 +28,7 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 4
+#define NET_PROTOCOL_VERSION 5
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
@@ -93,6 +93,7 @@ typedef struct NetMessage {
             uint8_t playerIndex; // The receiver's
             uint8_t playerCount;
             uint8_t inputDelay;
+            uint32_t gameOptions; // The host's, which every game plays by
         } start;
 
         struct {

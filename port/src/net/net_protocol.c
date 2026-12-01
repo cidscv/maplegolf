@@ -3,7 +3,7 @@
 #include <string.h>
 
 #define HELLO_SIZE 15
-#define START_SIZE 4
+#define START_SIZE 8
 #define INPUT_SIZE 10
 #define REFUSE_SIZE 2
 #define SAVE_HEADER_SIZE 5
@@ -124,6 +124,7 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
             bytes[1] = message->as.start.playerIndex;
             bytes[2] = message->as.start.playerCount;
             bytes[3] = message->as.start.inputDelay;
+            Put32(bytes + 4, message->as.start.gameOptions);
             return START_SIZE;
         case NET_MESSAGE_INPUT:
             bytes[1] = message->as.input.playerIndex;
@@ -257,6 +258,7 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.start.playerIndex = bytes[1];
             message->as.start.playerCount = bytes[2];
             message->as.start.inputDelay = bytes[3];
+            message->as.start.gameOptions = Get32(bytes + 4);
             return message->as.start.playerCount >= 1 &&
                 message->as.start.playerCount <= NET_PLAYER_MAX &&
                 message->as.start.playerIndex < message->as.start.playerCount &&

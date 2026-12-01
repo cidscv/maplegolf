@@ -127,6 +127,70 @@ void GrantRingShotProgressAndPoints(void) {
     }
 }
 
+#ifdef TARGET_PC
+// The port's cheat: UnlockEverything, with the course points for Mario's
+// Star too, which it doesn't grant, and saved as it does
+void UnlockEverythingOnPc(void) {
+    SaveData *save = GetSaveData();
+    const s32 lastCoursePoints = GetCoursePointsNeeded(COURSE_COUNT - 1);
+
+    PlaySound(SOUND_UNLOCK_EVERYTHING, UNLOCK_SOUND_CHANNEL, MENU_VOLUME_SOFT);
+    InitSram();
+    TransferSaveData(save, FALSE);
+    GrantWinsStarsAndBadges();
+    GrantRingShotProgressAndPoints();
+    if (save->coursePoints < lastCoursePoints) {
+        save->coursePoints = lastCoursePoints;
+    }
+
+    TransferSaveData(save, TRUE);
+}
+
+// Whether the save has everything that UnlockEverythingOnPc grants
+int IsEverythingUnlockedOnPc(void) {
+    const SaveData *save = GetSaveData();
+    s32 row;
+    s32 column;
+    s32 index;
+
+    if (save->coursePoints < GetCoursePointsNeeded(COURSE_COUNT - 1)) {
+        return FALSE;
+    }
+
+    for (row = 0; row != GRANTED_WIN_ROW_COUNT; row++) {
+        for (column = 0; column != CHARACTER_COUNT; column++) {
+            if (!(save->records.awards.matchups[row][column].winBits & WIN_COUNT_MASK)) {
+                return FALSE;
+            }
+        }
+    }
+
+    for (row = 0; row != RING_SHOT_COURSE_COUNT; row++) {
+        for (column = 0; column != RING_SHOT_HOLE_COUNT; column++) {
+            if (!save->records.hasRingShotStar[row][column]) {
+                return FALSE;
+            }
+
+            for (index = 0; index != GRANTED_CLEAR_CHARACTER_COUNT; index++) {
+                if (save->ringShotClearCounts[row][column][index] == 0) {
+                    return FALSE;
+                }
+            }
+        }
+    }
+
+    for (row = 0; row != COURSE_COUNT; row++) {
+        for (column = 0; column != COURSE_HOLE_COUNT; column++) {
+            if (save->records.awards.birdieBadgeCounts[row][column] == 0) {
+                return FALSE;
+            }
+        }
+    }
+
+    return TRUE;
+}
+#endif
+
 void GrantEveryTournamentPlace(void) {
     SaveData *save = GetSaveData();
     CourseIndex courseIndex;

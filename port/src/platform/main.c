@@ -818,6 +818,22 @@ static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu) {
 
 // The settings that the menu shows, from config, with the window's own
 // fullscreen, which F11 may have changed
+// The options of the game's play, os_pc.h's, that the settings choose
+static u32 GameOptionsOf(const Config *config) {
+    return (config->isAlwaysNight ? OS_PC_OPTION_ALWAYS_NIGHT : 0u) |
+        (config->hasClearSkies ? OS_PC_OPTION_CLEAR_SKIES : 0u) |
+        (config->hasEasyShot ? OS_PC_OPTION_EASY_SHOT : 0u);
+}
+
+// Asks the game to unlock everything in its save, if the menu's Cheats
+// page says to; never online, as every player's save must stay the same
+static void TakeUnlockRequest(void) {
+    if (TakeSettingsMenuUnlock() && !IsNetplayActive()) {
+        SDL_Log("Unlocking everything in the save");
+        osPcRequestGameAction(OS_PC_REQUEST_UNLOCK_EVERYTHING);
+    }
+}
+
 static void DescribeSettings(const Config *config, MenuSettings *settings) {
     SDL_zerop(settings);
     settings->renderScale = config->renderScale;
@@ -834,6 +850,9 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
 
     settings->pausesWhenUnfocused = config->pausesWhenUnfocused;
     settings->volume = config->volume;
+    settings->isAlwaysNight = config->isAlwaysNight;
+    settings->hasClearSkies = config->hasClearSkies;
+    settings->hasEasyShot = config->hasEasyShot;
     DescribeBindings(&config->bindings, &settings->bindings);
 }
 
@@ -841,6 +860,7 @@ static void OpenMenu(void) {
     MenuSettings current;
 
     DescribeSettings(&f_Config, &current);
+    SetSettingsMenuEverythingUnlocked(osPcHasGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED));
     OpenSettingsMenu(&current);
 }
 
@@ -1062,6 +1082,13 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
 
     f_Config.pausesWhenUnfocused = settings->pausesWhenUnfocused;
     f_Config.volume = SDL_clamp(settings->volume, 0, CONFIG_VOLUME_MAX);
+    f_Config.isAlwaysNight = settings->isAlwaysNight;
+    f_Config.hasClearSkies = settings->hasClearSkies;
+    f_Config.hasEasyShot = settings->hasEasyShot;
+    // Online, every game plays by the host's, from the start
+    if (!IsNetplayActive()) {
+        osPcSetGameOptions(GameOptionsOf(&f_Config));
+    }
     {
         PadBindings bindings = f_Config.bindings;
 
@@ -1120,6 +1147,8 @@ static void RunMenuFrame(void) {
         ApplyMenuSettings(&settings);
         f_AreMenuSettingsChanged = true;
     }
+
+    TakeUnlockRequest();
 
     spent = SDL_GetTicksNS() - start;
     if (spent < period) {
@@ -1180,6 +1209,8 @@ static void ServeMenuWhilePlaying(void) {
         ApplyMenuSettings(&settings);
         f_AreMenuSettingsChanged = true;
     }
+
+    TakeUnlockRequest();
 
     if (!isOpen && f_WasMenuOpen) {
         StoreChangedSettings();
@@ -1716,6 +1747,7 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
         SDL_Log("Online: sharing %s", (save != NULL) ? "this game's save" : "no save");
     }
 
+    netplay->gameOptions = GameOptionsOf(&f_Config);
     isStarted = StartNetplay(netplay, wait);
     SDL_free(save);
     netplay->save = NULL;
@@ -1729,6 +1761,8 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
         SDL_Log("Online: playing on the host's save; this game's own save stays as it was");
     }
 
+    osPcSetGameOptions(GetNetplayGameOptions());
+    SDL_Log("Online: playing by the host's enhancements, 0x%" SDL_PRIx32, GetNetplayGameOptions());
     sharedSave = GetNetplaySave(&sharedSize);
     UseSaveMemoryImage(sharedSave, sharedSize);
     ShareControllers(
@@ -2376,6 +2410,7 @@ int main(int argc, char *argv[]) {
 
     LoadSettings(&options);
     f_IsHeadless = options.isHeadless;
+    osPcSetGameOptions(GameOptionsOf(&f_Config));
 
     UseSaveMemoryPath(&options);
     if (!StartRecording(options.recordingPath)) {

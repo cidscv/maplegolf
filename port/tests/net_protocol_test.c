@@ -123,18 +123,21 @@ static void TestStart(void) {
     message.as.start.playerIndex = 3;
     message.as.start.playerCount = 4;
     message.as.start.inputDelay = 5;
-    decoded = RoundTrip(&message, 4);
+    message.as.start.gameOptions = 0x80000005u;
+    decoded = RoundTrip(&message, 8);
     EXPECT(decoded.as.start.playerIndex == 3);
     EXPECT(decoded.as.start.playerCount == 4);
     EXPECT(decoded.as.start.inputDelay == 5);
+    EXPECT(decoded.as.start.gameOptions == 0x80000005u);
 }
 
 // A start's numbers must make sense, or a guest would play a number that
 // doesn't exist
 static void TestRefusesBadStart(void) {
-    static const uint8_t outside[] = {NET_MESSAGE_START, 2, 2, 3};
-    static const uint8_t tooMany[] = {NET_MESSAGE_START, 0, NET_PLAYER_MAX + 1, 3};
-    static const uint8_t longDelay[] = {NET_MESSAGE_START, 1, 2, NET_INPUT_DELAY_MAX + 1};
+    static const uint8_t outside[] = {NET_MESSAGE_START, 2, 2, 3, 0, 0, 0, 0};
+    static const uint8_t tooMany[] = {NET_MESSAGE_START, 0, NET_PLAYER_MAX + 1, 3, 0, 0, 0, 0};
+    static const uint8_t longDelay[] =
+        {NET_MESSAGE_START, 1, 2, NET_INPUT_DELAY_MAX + 1, 0, 0, 0, 0};
     NetMessage message;
 
     EXPECT(!DecodeNetMessage(outside, sizeof(outside), &message));

@@ -56,6 +56,9 @@ static bool IsSameConfig(const Config *a, const Config *b) {
         SDL_strcmp(a->directAddress, b->directAddress) == 0 &&
         a->directPort == b->directPort &&
         a->isInputDelayAuto == b->isInputDelayAuto &&
+        a->isAlwaysNight == b->isAlwaysNight &&
+        a->hasClearSkies == b->hasClearSkies &&
+        a->hasEasyShot == b->hasEasyShot &&
         a->inputDelay == b->inputDelay &&
         SDL_memcmp(&a->bindings, &b->bindings, sizeof(a->bindings)) == 0;
 }
@@ -95,6 +98,7 @@ static void TestDefaults(void) {
     EXPECT(config.relayAddress[0] == '\0' && config.directAddress[0] == '\0');
     EXPECT(config.directPort == 27064);
     EXPECT(config.isInputDelayAuto && config.inputDelay == 3);
+    EXPECT(!config.isAlwaysNight && !config.hasClearSkies && !config.hasEasyShot);
     EXPECT(SDL_memcmp(&config.bindings, &bindings, sizeof(bindings)) == 0);
 }
 
@@ -153,6 +157,9 @@ static void TestEverySettingReadsBack(void) {
     SDL_strlcpy(written.directAddress, "[::1]:27065", sizeof(written.directAddress));
     written.directPort = 65535;
     written.isInputDelayAuto = false;
+    written.isAlwaysNight = true;
+    written.hasClearSkies = true;
+    written.hasEasyShot = true;
     written.inputDelay = CONFIG_INPUT_DELAY_MAX;
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {
         ClearPadSources(&written.bindings, (PadControl)control);

@@ -53,6 +53,10 @@ typedef struct MenuSettings {
     bool isFullscreen;
     bool pausesWhenUnfocused;
     int volume; // From 0 to 100
+    // Enhancements, which change how the game plays
+    bool isAlwaysNight;
+    bool hasClearSkies;
+    bool hasEasyShot;
     MenuBindings bindings;
 } MenuSettings;
 
@@ -102,6 +106,14 @@ void SetMenuNotice(const char *notice);
 
 // What the player asked for since the last call, once
 SettingsMenuRequest TakeSettingsMenuRequest(void);
+
+// Whether the player confirmed, since the last call, that the game should
+// unlock everything in its save, once
+bool TakeSettingsMenuUnlock(void);
+
+// Whether the save already has everything that unlocking grants, which
+// the Cheats page then doesn't offer
+void SetSettingsMenuEverythingUnlocked(bool isUnlocked);
 
 // Copies the settings into settings and returns true if the player changed
 // any since the last call, or else returns false

@@ -198,6 +198,31 @@ Options on the command line take precedence over the file:
 An option that the program doesn't know makes it print the list of
 options and exit.
 
+### Enhancements and cheats
+
+The settings menu's **Enhancements** tab changes how the game plays, and
+keeps each choice in the `[enhancements]` settings:
+
+- **Always night**: every hole in the night's colors, as a sudden
+  death's, from the next hole.
+- **Clear skies**: no wind and no rain, from the next hole.
+- **Easy shot**: the swing's last press, its impact, makes itself on the
+  mark, whatever you press; the power press is still yours.
+
+They change the hole's conditions after the game has drawn its random
+wind and rain, so the game takes the same random numbers either way; with
+them all off, it plays exactly as before. Online, every player plays by
+the host's, which the host sends as the game starts, and the tab is locked.
+A recording plays back the same only with the same enhancements on.
+
+The **Cheats** tab's **Unlock everything** unlocks every character and
+course in the save, Mario's Star too, with the Ring Shot stars and birdie
+badges that go with them, as the game's own unlock code does, and the
+course points that Mario's Star needs, which that code doesn't grant. It
+asks first, can't be undone, works once the game is running, and not
+online; once the save has everything it grants, it's greyed out. The Game Boy Color characters will come with the character
+creator.
+
 ### Use a GameCube controller adapter on Linux
 
 To use a Wii U GameCube controller adapter on Linux, give your user access

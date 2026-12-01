@@ -23,6 +23,7 @@
 #include "game/game.h"
 #include "game/scene.h"
 #include "math/math_util.h"
+#include "menus/unlocks.h"
 #include "round/play.h"
 #include "save/save.h"
 #include "screen/screen.h"
@@ -669,6 +670,13 @@ void HandleGfxRetrace(s32 pendingTaskCount) {
                 f_FramesThisSecond++;
 #ifdef TARGET_PC
                 osPcEndGameFrame();
+                // What the port's menu asked of the game, between its frames
+                if (osPcTakeGameRequest(OS_PC_REQUEST_UNLOCK_EVERYTHING)) {
+                    UnlockEverythingOnPc();
+                }
+
+                // What the port's menu shows of the save
+                osPcSetGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED, IsEverythingUnlockedOnPc());
 #endif
                 if (g_FrameStepState == FRAME_STEP_ONE_FRAME) {
                     g_FrameStepState = FRAME_STEP_PAUSED;
