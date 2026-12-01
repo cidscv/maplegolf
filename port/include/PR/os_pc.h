@@ -161,6 +161,14 @@ void osPcRequestGameAction(u32 request);
 /* From the game's thread: whether the action was asked for, once */
 int osPcTakeGameRequest(u32 request);
 
+/* The port's options of how the game draws, which change nothing of its
+   state, so that each player's game may have its own, online too. The
+   game's code reads them as it draws. */
+#define OS_PC_DRAW_FINE_GRAIN 0x1u /* The ground's grain at a quarter of its size */
+#define OS_PC_DRAW_NO_GRAIN 0x2u /* The ground without its grain */
+void osPcSetDrawOptions(u32 options);
+int osPcHasDrawOption(u32 option);
+
 /* What the game tells the platform of itself at the end of each frame */
 #define OS_PC_STATUS_EVERYTHING_UNLOCKED 0x1u /* Its save has all that the unlock grants */
 /* From the game's thread: sets a status on or off */

@@ -60,6 +60,7 @@ static bool IsSameConfig(const Config *a, const Config *b) {
         a->hasClearSkies == b->hasClearSkies &&
         a->hasEasyShot == b->hasEasyShot &&
         a->hasTapIn == b->hasTapIn &&
+        a->groundGrain == b->groundGrain &&
         a->canSkipFlight == b->canSkipFlight &&
         a->inputDelay == b->inputDelay &&
         SDL_memcmp(&a->bindings, &b->bindings, sizeof(a->bindings)) == 0;
@@ -102,6 +103,7 @@ static void TestDefaults(void) {
     EXPECT(config.isInputDelayAuto && config.inputDelay == 3);
     EXPECT(!config.isAlwaysNight && !config.hasClearSkies && !config.hasEasyShot);
     EXPECT(!config.hasTapIn && !config.canSkipFlight);
+    EXPECT(config.groundGrain == GRAIN_ORIGINAL);
     EXPECT(SDL_memcmp(&config.bindings, &bindings, sizeof(bindings)) == 0);
 }
 
@@ -164,6 +166,7 @@ static void TestEverySettingReadsBack(void) {
     written.hasClearSkies = true;
     written.hasEasyShot = true;
     written.hasTapIn = true;
+    written.groundGrain = GRAIN_OFF;
     written.canSkipFlight = true;
     written.inputDelay = CONFIG_INPUT_DELAY_MAX;
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {

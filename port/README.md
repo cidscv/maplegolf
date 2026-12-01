@@ -164,7 +164,9 @@ of the 3D view to each side), full screen, the present mode
 or `8x` samples a pixel; `4x` by default, and `off` on Android), how the
 screen fits the window (`aspect`, the default, keeps the N64's 4:3 shape;
 `integer` shows it at a whole multiple of 320 by 240, so that its pixels
-are even; `stretch` fills the window), the window's size and place, whether
+are even; `stretch` fills the window), the window's size and place, the grain over the ground (`original`, as
+the N64 drew it, which a high resolution shows coarse; `fine`, at a
+quarter of its size; or `off`), whether
 to pause when another window has the focus, the volume, and the keys and
 gamepad controls for each N64 control.
 

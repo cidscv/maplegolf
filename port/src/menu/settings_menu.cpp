@@ -95,6 +95,12 @@ const Choice PRESENTS[] = {
     {"Immediate (may tear)", 2},
 };
 
+const Choice GRAINS[] = {
+    {"Original", 0},
+    {"Fine", 1},
+    {"Off", 2},
+};
+
 const Choice FITS[] = {
     {"Keep the shape", 0},
     {"Whole multiples, for even pixels", 1},
@@ -187,6 +193,12 @@ void LayOutVideo(MenuSettings *settings) {
     char rate[32];
     SDL_snprintf(rate, sizeof(rate), "%d", settings->frameRate);
     isChanged |= ChooseFrom("##frame rate", FRAME_RATES, &settings->frameRate, rate);
+
+    BeginRow("Ground grain");
+    isChanged |= ChooseFrom("##grain", GRAINS, &settings->groundGrain, "Other");
+    ImGui::SetItemTooltip(
+        "The grain over the grass: the N64's, finer for a high resolution, or none"
+    );
 
     BeginRow("Fullscreen");
     isChanged |= ImGui::Checkbox("##fullscreen", &settings->isFullscreen);

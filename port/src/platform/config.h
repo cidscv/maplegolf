@@ -74,6 +74,13 @@ typedef enum AspectChoice {
 #define ASPECT_WIDEST_WIDTH 5
 #define ASPECT_WIDEST_HEIGHT 2
 
+// How the ground's grain, the noise over its texture, is drawn
+typedef enum GrainChoice {
+    GRAIN_ORIGINAL, // As the N64 drew it, which a high resolution shows coarse
+    GRAIN_FINE, // At a quarter of its size
+    GRAIN_OFF
+} GrainChoice;
+
 // How the N64's screen fills the window
 typedef enum FitChoice {
     FIT_ASPECT, // As large as fits at its 4:3 shape
@@ -95,6 +102,7 @@ typedef struct Config {
     // refresh rate, or 30 to draw only the game's
     int frameRate;
     AspectChoice aspect;
+    GrainChoice groundGrain;
     int windowWidth; // 0 for the default, or within the limits above
     int windowHeight;
     bool hasWindowPosition; // Whether windowX and windowY place it

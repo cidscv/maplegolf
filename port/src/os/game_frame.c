@@ -14,6 +14,8 @@ static u32 f_PendingGameOptions;
 static u32 f_GameRequests;
 // What the game has told the platform of itself
 static u32 f_GameStatus;
+// How the game draws, which any thread may change, any time
+static u32 f_DrawOptions;
 
 void osPcSetGameFrameHook(void (*hook)(void)) {
     f_GameFrameHook = hook;
@@ -33,6 +35,14 @@ void osPcRequestGameAction(u32 request) {
 
 int osPcTakeGameRequest(u32 request) {
     return (__atomic_fetch_and(&f_GameRequests, ~request, __ATOMIC_ACQ_REL) & request) != 0;
+}
+
+void osPcSetDrawOptions(u32 options) {
+    __atomic_store_n(&f_DrawOptions, options, __ATOMIC_RELAXED);
+}
+
+int osPcHasDrawOption(u32 option) {
+    return (__atomic_load_n(&f_DrawOptions, __ATOMIC_RELAXED) & option) != 0;
 }
 
 void osPcSetGameStatus(u32 status, int isOn) {

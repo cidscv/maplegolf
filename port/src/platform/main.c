@@ -827,6 +827,14 @@ static u32 GameOptionsOf(const Config *config) {
         (config->canSkipFlight ? OS_PC_OPTION_SKIP_FLIGHT : 0u);
 }
 
+// The options of how the game draws, os_pc.h's, that the settings choose,
+// which are each player's own, online too
+static u32 DrawOptionsOf(const Config *config) {
+    return (config->groundGrain == GRAIN_FINE) ? OS_PC_DRAW_FINE_GRAIN :
+        (config->groundGrain == GRAIN_OFF)     ? OS_PC_DRAW_NO_GRAIN :
+                                                 0u;
+}
+
 // Asks the game to unlock everything in its save, if the menu's Cheats
 // page says to; never online, as every player's save must stay the same
 static void TakeUnlockRequest(void) {
@@ -845,6 +853,7 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
     settings->fit = (int)config->fit;
     settings->frameRate = config->frameRate;
     settings->aspect = (int)config->aspect;
+    settings->groundGrain = (int)config->groundGrain;
     settings->isFullscreen = config->isFullscreen;
     if (f_Window != NULL) {
         settings->isFullscreen = (SDL_GetWindowFlags(f_Window) & SDL_WINDOW_FULLSCREEN) != 0;
@@ -1082,6 +1091,11 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
     if (settings->frameRate != f_Config.frameRate) {
         f_Config.frameRate = settings->frameRate;
         ChooseFrameRateOf(f_Config.frameRate);
+    }
+
+    if (settings->groundGrain >= GRAIN_ORIGINAL && settings->groundGrain <= GRAIN_OFF) {
+        f_Config.groundGrain = (GrainChoice)settings->groundGrain;
+        osPcSetDrawOptions(DrawOptionsOf(&f_Config));
     }
 
     f_Config.pausesWhenUnfocused = settings->pausesWhenUnfocused;
@@ -2417,6 +2431,7 @@ int main(int argc, char *argv[]) {
     LoadSettings(&options);
     f_IsHeadless = options.isHeadless;
     osPcSetGameOptions(GameOptionsOf(&f_Config));
+    osPcSetDrawOptions(DrawOptionsOf(&f_Config));
 
     UseSaveMemoryPath(&options);
     if (!StartRecording(options.recordingPath)) {

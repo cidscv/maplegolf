@@ -50,6 +50,7 @@ typedef struct MenuSettings {
     int fit; // Aspect, integer, stretch
     int frameRate; // 0 for the display's refresh rate, or frames a second
     int aspect; // 4:3, 16:10, 16:9, 21:9, the display's
+    int groundGrain; // Original, fine, off
     bool isFullscreen;
     bool pausesWhenUnfocused;
     int volume; // From 0 to 100

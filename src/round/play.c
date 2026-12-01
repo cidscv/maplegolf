@@ -2208,12 +2208,30 @@ void DrawGround(CameraMatrices *matrices, TerrainStyle terrainStyle) {
                 LoadNoiseTexture(13, 13);
             }
         }
+#ifdef TARGET_PC
+        // The port's fine grain: each of the noise's texels a quarter of
+        // the size, about as the N64 showed it at its resolution
+        else if (osPcHasDrawOption(OS_PC_DRAW_FINE_GRAIN)) {
+            LoadNoiseTexture(11, 13);
+        }
+#endif
         else {
             LoadNoiseTexture(13, 15);
         }
 
         SetGroundCombineMode(0, 0);
+#ifdef TARGET_PC
+        // Without the grain, the noise blends in nothing
+        gDPSetEnvColor(
+            gfx++,
+            0,
+            0,
+            0,
+            osPcHasDrawOption(OS_PC_DRAW_NO_GRAIN) ? 0 : NOISE_BLEND_ALPHA
+        );
+#else
         gDPSetEnvColor(gfx++, 0, 0, 0, NOISE_BLEND_ALPHA);
+#endif
         gDPPipeSync(gfx++);
     }
 

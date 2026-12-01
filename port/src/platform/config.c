@@ -109,6 +109,8 @@ static const char *const f_AntialiasingNames[] = {"off", "2x", "4x", "8x", NULL}
 SDL_COMPILE_TIME_ASSERT(antialiasing_size, sizeof(AntialiasingChoice) == sizeof(int));
 static const char *const f_FitNames[] = {"aspect", "integer", "stretch", NULL};
 static const char *const f_AspectNames[] = {"4:3", "16:10", "16:9", "21:9", "auto", NULL};
+static const char *const f_GrainNames[] = {"original", "fine", "off", NULL};
+SDL_COMPILE_TIME_ASSERT(grain_size, sizeof(GrainChoice) == sizeof(int));
 SDL_COMPILE_TIME_ASSERT(aspect_size, sizeof(AspectChoice) == sizeof(int));
 SDL_COMPILE_TIME_ASSERT(fit_size, sizeof(FitChoice) == sizeof(int));
 
@@ -196,6 +198,15 @@ static const Setting f_Settings[] = {
         "4:3, 16:10, 16:9, 21:9 or auto: the screen's shape. Wider than the N64's\n"
         "4:3, the 3D view shows more to each side; auto takes the display's.",
         f_AspectNames},
+    {"video",
+        "ground_grain",
+        SETTING_CHOICE,
+        FIELD(groundGrain),
+        0,
+        0,
+        "original, fine or off: the grain over the ground's texture. The N64's\n"
+        "shows coarse at a high resolution; fine draws it at a quarter of its size.",
+        f_GrainNames},
     {"window",
         "width",
         SETTING_WINDOW_SIZE,
