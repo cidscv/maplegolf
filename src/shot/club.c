@@ -30,6 +30,9 @@
 #include "system/heap.h"
 #include "system/host_file.h"
 #include "system/main.h"
+#ifdef TARGET_PC
+#    include "text/text.h"
+#endif
 
 // The direction GenerateClub measures each test shot's landing against
 #define STRAIGHT_ANGLE 0x1000
@@ -4061,6 +4064,150 @@ void GenerateClubSet(s32 setIndex, GameBoyCharacter *gameBoyCharacter) {
         GenerateClub((setIndex * CLUB_SET_SIZE) + type);
     }
 }
+
+#ifdef TARGET_PC
+// The port's Game Boy Color golfers, which play without the Game Boy: each
+// a Game Boy character on its golfer's body, its clubs a stock set's scaled
+// to its drive, and its own handling
+typedef struct PcGolfer {
+    const char *name;
+    u8 golferIndex; // Kid, Sherry, Azalea, Joe
+    UBoolean8 isLefty;
+    s8 templateSet; // The stock set that its clubs follow
+    s16 driveDistance; // In yards, which the driver reaches
+    s8 extraPitch; // In degrees, added to each club's launch
+    s8 sideSpin; // Each club's, from -100, a fade, to 100, a draw
+    s8 shotCurve; // From -4 to 4
+    s8 lieRatingLevel; // From -4 to 4, f_LieRatingPercents' index less 4
+    s8 mishitResistance; // Each point takes 9 from a mishit's scale of 110
+} PcGolfer;
+
+// The Game Boy characters' bodies, after the stock characters
+#    define PC_GOLFER_FIRST_SET 14
+#    define PC_GOLFER_LEVEL 30
+// The clubs that a set's scale to its drive reaches in full; the wedges'
+// lengths change by half as much
+#    define PC_GOLFER_FIRST_WEDGE 11
+#    define PC_GOLFER_PUTTER 13
+
+static const PcGolfer f_PcGolfers[GAME_BOY_CHARACTER_COUNT] = {
+    // An all-rounder, straight, as Yoshi plays
+    {"Kid", 0, FALSE, 10, 250, 0, 0, 0, 0, 1},
+    // Control: a slight draw, and better from the rough and the sand
+    {"Sherry", 1, FALSE, 5, 240, 0, 8, 1, 2, 2},
+    // Finesse: high, soft shots, and the fewest mishits
+    {"Azalea", 2, FALSE, 3, 235, 2, 0, 0, 1, 4},
+    // Power, left-handed: a slight fade, and more mishits
+    {"Joe", 3, TRUE, 7, 270, 0, -10, -1, -1, -2},
+};
+static Boolean f_ArePcGolferClubsBuilt = FALSE;
+
+static s32 PcClamp(s32 value, s32 low, s32 high) {
+    return (value < low) ? low : (value > high) ? high : value;
+}
+
+// Fills a Game Boy character's slot from its PcGolfer, as a cartridge's
+// would be, with its clubs' stats from the template set
+static void FillPcGolfer(s32 slot) {
+    const PcGolfer *golfer = &f_PcGolfers[slot];
+    GameBoyCharacter *character = &g_GameBoyCharacters[slot];
+    const Club *template = GetClub(golfer->templateSet * CLUB_SET_SIZE);
+    f32 scale = (f32)golfer->driveDistance / template->distance;
+    s32 index;
+
+    bzero(character, sizeof(*character));
+    character->status = GAME_BOY_CHARACTER_STATUS_PRESENT;
+    for (index = 0; golfer->name[index] != '\0' && index < GAME_BOY_CHARACTER_NAME_LENGTH - 1;
+        index++) {
+        char letter = golfer->name[index];
+
+        // The game's text marks lowercase letters, as the cartridge's reader does
+        character->name[index] =
+            (letter >= 'a' && letter <= 'z') ? (char)(letter + LOWERCASE_CODE_OFFSET) : letter;
+    }
+
+    character->golferIndex = golfer->golferIndex;
+    character->isLefty = golfer->isLefty;
+    character->level = PC_GOLFER_LEVEL;
+    character->clubPitch = golfer->extraPitch;
+    character->shotCurve = golfer->shotCurve;
+    character->lieRatingLevel = golfer->lieRatingLevel;
+    character->mishitResistance = golfer->mishitResistance;
+    character->ballType = GAME_BOY_BALL_TYPE_PLAIN;
+    character->driveDistance = golfer->driveDistance;
+    character->companyCode = -1;
+    character->saveIndex = -1;
+    for (index = 0; index != GAME_BOY_CLUB_COUNT; index++) {
+        const Club *club = &template[index];
+        f32 clubScale = (index >= PC_GOLFER_FIRST_WEDGE) ? 1.0f + ((scale - 1.0f) / 2) : scale;
+
+        character->clubs[index].distance = (u16)((club->distance * clubScale) + 0.5f);
+        // Rounded up, as the club set turns it back into whole degrees
+        character->clubs[index].pitch =
+            ((-club->pitch * BINARY_ANGLE_TURN) + DEGREES_PER_TURN - 1) / DEGREES_PER_TURN;
+        character->clubs[index].sideSpin = golfer->sideSpin;
+    }
+}
+
+// Builds a Game Boy golfer's clubs from its stats, as GenerateClubSet does,
+// but for the putter, which the Game Boy has no stats for: the template's
+static void BuildPcGolferClubs(s32 slot) {
+    const PcGolfer *golfer = &f_PcGolfers[slot];
+    GameBoyCharacter *character = &g_GameBoyCharacters[slot];
+    s32 setIndex = PC_GOLFER_FIRST_SET + slot;
+    ClubType type;
+
+    for (type = 0; type < GAME_BOY_CLUB_COUNT; type++) {
+        Club *club = GetClub((setIndex * CLUB_SET_SIZE) + type);
+        s32 lieIndex = character->lieRatingLevel + LIE_RATING_LEVEL_MAX;
+
+        club->distance = PcClamp(character->clubs[type].distance, 0, CLUB_DISTANCE_MAX);
+        club->pitch =
+            -((character->clubs[type].pitch * DEGREES_PER_TURN / BINARY_ANGLE_TURN) +
+                character->clubPitch);
+        club->pitch = PcClamp(club->pitch, STEEPEST_CLUB_PITCH, FLATTEST_CLUB_PITCH);
+        club->sideSpin =
+            PcClamp(character->clubs[type].sideSpin, -CLUB_SIDE_SPIN_MAX, CLUB_SIDE_SPIN_MAX);
+        club->lieRatingPercent =
+            (lieIndex >= 0 && lieIndex < (s32)ARRAY_COUNT(f_LieRatingPercents)) ?
+            f_LieRatingPercents[lieIndex] :
+            DEFAULT_LIE_RATING_PERCENT;
+        club->mishitScale = PcClamp(
+            BASE_MISHIT_SCALE - (character->mishitResistance * MISHIT_SCALE_PER_RESISTANCE),
+            MISHIT_SCALE_MIN,
+            MISHIT_SCALE_MAX
+        );
+        club->curve = PcClamp(character->shotCurve, -CLUB_CURVE_MAX, CLUB_CURVE_MAX);
+        g_GameState.isMiniGolf = FALSE;
+        GenerateClub((setIndex * CLUB_SET_SIZE) + type);
+    }
+
+    *GetClub((setIndex * CLUB_SET_SIZE) + PC_GOLFER_PUTTER) =
+        *GetClub((golfer->templateSet * CLUB_SET_SIZE) + PC_GOLFER_PUTTER);
+}
+
+void EnsurePcGameBoyGolfers(void) {
+    s32 slot;
+
+    for (slot = 0; slot != GAME_BOY_CHARACTER_COUNT; slot++) {
+        if (g_GameBoyCharacters[slot].status != GAME_BOY_CHARACTER_STATUS_PRESENT) {
+            FillPcGolfer(slot);
+        }
+    }
+
+    // Once, as each club's test shots take a while
+    if (!f_ArePcGolferClubsBuilt) {
+        Boolean isMiniGolf = g_GameState.isMiniGolf;
+
+        for (slot = 0; slot != GAME_BOY_CHARACTER_COUNT; slot++) {
+            BuildPcGolferClubs(slot);
+        }
+
+        g_GameState.isMiniGolf = isMiniGolf;
+        f_ArePcGolferClubsBuilt = TRUE;
+    }
+}
+#endif
 
 // Fills in the stock sets' parameters from f_ClubParameters; with
 // GAME_FLAG_GENERATE_CLUBS set, generates every club's instead and passes

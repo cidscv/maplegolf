@@ -824,7 +824,8 @@ static u32 GameOptionsOf(const Config *config) {
         (config->hasClearSkies ? OS_PC_OPTION_CLEAR_SKIES : 0u) |
         (config->hasEasyShot ? OS_PC_OPTION_EASY_SHOT : 0u) |
         (config->hasTapIn ? OS_PC_OPTION_TAP_IN : 0u) |
-        (config->canSkipFlight ? OS_PC_OPTION_SKIP_FLIGHT : 0u);
+        (config->canSkipFlight ? OS_PC_OPTION_SKIP_FLIGHT : 0u) |
+        (config->hasGbcGolfers ? OS_PC_OPTION_GBC_GOLFERS : 0u);
 }
 
 // The options of how the game draws, os_pc.h's, that the settings choose,

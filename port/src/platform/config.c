@@ -256,6 +256,15 @@ static const Setting f_Settings[] = {
         0,
         "With the putter, within 5 feet of the cup, one press holes the ball"},
     {"enhancements",
+        "gbc_golfers",
+        SETTING_BOOL,
+        FIELD(hasGbcGolfers),
+        0,
+        0,
+        "The Game Boy Color golfers, Kid, Sherry, Azalea and Joe, on the\n"
+        "character select, with the port's stats; false for none, as for the tests'\n"
+        "recordings"},
+    {"enhancements",
         "skip_flight",
         SETTING_BOOL,
         FIELD(canSkipFlight),
@@ -387,6 +396,7 @@ void SetDefaultConfig(Config *config) {
     config->volume = CONFIG_VOLUME_MAX;
     config->directPort = CONFIG_DEFAULT_PORT;
     config->isInputDelayAuto = true;
+    config->hasGbcGolfers = true;
     config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
     SetDefaultPadBindings(&config->bindings);
 }

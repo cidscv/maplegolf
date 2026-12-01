@@ -226,6 +226,16 @@ them all off, it plays exactly as before. Online, every player plays by
 the host's, which the host sends as the game starts, and the tab is locked.
 A recording plays back the same only with the same enhancements on.
 
+The Game Boy Color version's golfers, Kid, Sherry, Azalea and Joe, are on
+the character select, in the row that the N64 kept for characters brought
+over from it, with stats of the port's: Kid an all-rounder, Sherry for
+control, Azalea for finesse, and Joe, left-handed, for power. Their clubs
+follow similar N64 golfers', scaled to each one's drive, and the game
+builds them, as for a character brought over, with its test shots. No
+Game Boy is needed; online, every player has the host's. The character
+creator will edit them. `gbc_golfers = false`, in `[enhancements]`, leaves
+them out, as the tests' recordings need.
+
 The **Cheats** tab's **Unlock everything** unlocks every character and
 course in the save, Mario's Star too, with the Ring Shot stars and birdie
 badges that go with them, as the game's own unlock code does, and the

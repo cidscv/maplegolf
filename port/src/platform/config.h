@@ -124,6 +124,8 @@ typedef struct Config {
     bool hasEasyShot;
     bool hasTapIn;
     bool canSkipFlight;
+    // Whether Kid, Sherry, Azalea and Joe play, always but for tests
+    bool hasGbcGolfers;
     PadBindings bindings;
 } Config;
 

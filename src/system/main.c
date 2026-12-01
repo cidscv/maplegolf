@@ -675,6 +675,11 @@ void HandleGfxRetrace(s32 pendingTaskCount) {
                     UnlockEverythingOnPc();
                 }
 
+                // The port's Game Boy Color golfers, at every game's start
+                if (osPcHasGameOption(OS_PC_OPTION_GBC_GOLFERS)) {
+                    EnsurePcGameBoyGolfers();
+                }
+
                 // What the port's menu shows of the save
                 osPcSetGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED, IsEverythingUnlockedOnPc());
 #endif

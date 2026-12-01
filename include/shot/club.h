@@ -153,6 +153,12 @@ const ClubParameters *GetClubParameters(ClubIndex clubIndex);
 s32 GetShotDistance(Club *club, ShotMode shotMode);
 s32 GetShotWorldDistance(Club *club, ShotMode shotMode);
 void GenerateClub(ClubIndex clubIndex);
+#ifdef TARGET_PC
+// The port's Game Boy Color golfers, Kid, Sherry, Azalea and Joe, with stats
+// of the port's, in the Game Boy characters' slots, with their clubs built
+// once; from the game's thread, between frames
+void EnsurePcGameBoyGolfers(void);
+#endif
 void GenerateClubSet(s32 setIndex, struct GameBoyCharacter *gameBoyCharacter);
 void InitClubs(void);
 s32 GetPuttPower(s32 fraction, ShotMode shotMode);

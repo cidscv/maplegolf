@@ -147,6 +147,7 @@ void osPcEndGameFrame(void);
 #define OS_PC_OPTION_EASY_SHOT 0x4u /* The swing's impact sets itself */
 #define OS_PC_OPTION_TAP_IN 0x8u /* A putt within 5 feet holes itself */
 #define OS_PC_OPTION_SKIP_FLIGHT 0x10u /* A skips the ball's flight */
+#define OS_PC_OPTION_GBC_GOLFERS 0x20u /* Kid, Sherry, Azalea and Joe play */
 
 /* From the platform: the options that the game plays by from the end of
    its next frame */

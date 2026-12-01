@@ -1119,6 +1119,32 @@ static GridCell f_SlotCells[] = {
     {2, 2},
     {3, 2},
 };
+#ifdef TARGET_PC
+// The N64's character select reads the imported characters' names past
+// g_CharacterNames' end, where f_ImportedCharacterNames lies; the PC's
+// compiler may put them anywhere, so here they're the same array
+char g_CharacterNames[CHARACTER_COUNT][IMPORTED_CHARACTER_NAME_LENGTH] = {
+    PLUM_NAME,
+    CHARLIE_NAME,
+    PEACH_NAME,
+    BABY_MARIO_NAME,
+    LUIGI_NAME,
+    YOSHI_NAME,
+    SONNY_NAME,
+    WARIO_NAME,
+    HARRY_NAME,
+    MARIO_NAME,
+    MAPLE_NAME,
+    DONKEY_KONG_NAME,
+    BOWSER_NAME,
+    METAL_MARIO_NAME,
+    "Kid",
+    "Sherry",
+    "Azalea",
+    "Joe",
+};
+#    define f_ImportedCharacterNames (&g_CharacterNames[FIRST_IMPORTED_CHARACTER])
+#else
 // Each character's name, then the names of some modes
 char g_CharacterNames[][IMPORTED_CHARACTER_NAME_LENGTH] = {
     PLUM_NAME,
@@ -1138,6 +1164,7 @@ char g_CharacterNames[][IMPORTED_CHARACTER_NAME_LENGTH] = {
 };
 static s8 f_ImportedCharacterNames[IMPORTED_CHARACTER_COUNT][IMPORTED_CHARACTER_NAME_LENGTH] =
     {"Kid", "Sherry", "Azalea", "Joe"};
+#endif
 s32 g_CourseNameEnvColors[] = {
     0x18A0E900,
     0x0DFF1E00,
