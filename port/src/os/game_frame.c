@@ -14,6 +14,9 @@ static u32 f_PendingGameOptions;
 static u32 f_GameRequests;
 // What the game has told the platform of itself
 static u32 f_GameStatus;
+// The port's Game Boy Color golfers, which the platform sets before the game
+// boots
+static OSPcGolfer f_Golfers[OS_PC_GOLFER_COUNT];
 // How the game draws, which any thread may change, any time
 static u32 f_DrawOptions;
 
@@ -43,6 +46,19 @@ void osPcSetDrawOptions(u32 options) {
 
 int osPcHasDrawOption(u32 option) {
     return (__atomic_load_n(&f_DrawOptions, __ATOMIC_RELAXED) & option) != 0;
+}
+
+void osPcSetGolfer(int slot, const OSPcGolfer *golfer) {
+    if (slot >= 0 && slot < OS_PC_GOLFER_COUNT) {
+        f_Golfers[slot] = *golfer;
+        f_Golfers[slot].name[OS_PC_GOLFER_NAME_SIZE - 1] = '\0';
+    }
+}
+
+void osPcGetGolfer(int slot, OSPcGolfer *golfer) {
+    if (slot >= 0 && slot < OS_PC_GOLFER_COUNT) {
+        *golfer = f_Golfers[slot];
+    }
 }
 
 void osPcSetGameStatus(u32 status, int isOn) {

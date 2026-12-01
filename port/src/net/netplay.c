@@ -33,8 +33,9 @@ static char f_Names[NET_PLAYER_MAX][NET_NAME_SIZE];
 static char f_LocalName[NET_NAME_SIZE];
 // Through a relay, the room's code, once known
 static char f_RoomCode[RELAY_CODE_LENGTH + 1];
-// The host's options of the game's play
+// The host's options of the game's play, and its golfers
 static uint32_t f_GameOptions;
+static NetGolfer f_Golfers[NET_GOLFER_COUNT];
 static int f_InputDelay;
 static bool f_HasLinks;
 // A guest's link to the host, or for the host, each guest's, by player; -1
@@ -854,6 +855,14 @@ static bool AwaitGuests(
     // Everyone hears who plays, as they'll be told who leaves
     SendLobby(options, &lobby);
     SDL_memcpy(f_Names, lobby.names, sizeof(f_Names));
+    SDL_memcpy(f_Golfers, options->golfers, sizeof(f_Golfers));
+    for (int i = 1; i < lobby.playerCount; i++) {
+        NetMessage golfers = {.type = NET_MESSAGE_GOLFERS};
+
+        SDL_memcpy(golfers.as.golfers.golfers, f_Golfers, sizeof(f_Golfers));
+        Send(f_Links[i], &golfers);
+    }
+
     for (int i = 1; i < lobby.playerCount; i++) {
         NetMessage save = {.type = NET_MESSAGE_SAVE};
         NetMessage start = {.type = NET_MESSAGE_START};
@@ -1073,6 +1082,9 @@ static Joining HandleJoiningEvent(
 
                     lobby->roundTrips[i] = (roundTrip == NET_ROUND_TRIP_UNKNOWN) ? -1 : roundTrip;
                 }
+            }
+            else if (message.type == NET_MESSAGE_GOLFERS) {
+                SDL_memcpy(f_Golfers, message.as.golfers.golfers, sizeof(f_Golfers));
             }
             else if (message.type == NET_MESSAGE_SAVE) {
                 f_SaveSize = message.as.save.size;
@@ -1422,6 +1434,10 @@ NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
     }
 
     return f_HasLeft[missing] ? NETPLAY_FRAME_LOST : NETPLAY_FRAME_WAITING;
+}
+
+void GetNetplayGolfers(NetGolfer golfers[NET_GOLFER_COUNT]) {
+    SDL_memcpy(golfers, f_Golfers, sizeof(f_Golfers));
 }
 
 uint32_t GetNetplayGameOptions(void) {

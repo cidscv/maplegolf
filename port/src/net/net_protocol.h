@@ -7,7 +7,8 @@
  * and the name they go by;
  * the host tells everyone waiting who's there as players come and go, and
  * once it chooses to start, sends its save and starts the session, telling
- * each player their number. While they wait, each guest tells the host its
+ * each player their number, with the Game Boy Color golfers that every game
+ * plays with. While they wait, each guest tells the host its
  * round trip to the relay or the host, which the host passes on, and from
  * which it can choose the input delay. From then on, each player sends their
  * controller for each of the game's frames, reliably, and with it, at once
@@ -28,7 +29,7 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 5
+#define NET_PROTOCOL_VERSION 6
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
@@ -39,6 +40,27 @@
 // room with a NUL
 #define NET_NAME_MAX 16
 #define NET_NAME_SIZE (NET_NAME_MAX + 1)
+
+// The Game Boy Color golfers that the host sends, which every game plays
+// with, and their limits
+#define NET_GOLFER_COUNT 4
+#define NET_GOLFER_NAME_MAX 10
+#define NET_GOLFER_BODY_COUNT 4
+#define NET_GOLFER_CLUBS_COUNT 14
+#define NET_GOLFER_DRIVE_MIN 150
+#define NET_GOLFER_DRIVE_MAX 400
+
+typedef struct NetGolfer {
+    char name[NET_GOLFER_NAME_MAX + 1]; // Printable ASCII
+    uint8_t body;
+    uint8_t isLefty;
+    uint8_t clubs;
+    uint16_t drive;
+    int8_t launch; // -5 to 5
+    int8_t spin; // -100 to 100
+    int8_t lie; // -4 to 4
+    int8_t mishit; // -3 to 4
+} NetGolfer;
 
 // A round trip that isn't known, in a LOBBY message
 #define NET_ROUND_TRIP_UNKNOWN 0xFFFF
@@ -60,6 +82,7 @@ typedef enum NetMessageType {
     NET_MESSAGE_INPUTS = 9,
     NET_MESSAGE_PING = 10,
     NET_MESSAGE_LEFT = 11,
+    NET_MESSAGE_GOLFERS = 12,
 } NetMessageType;
 
 typedef enum NetRefusal {
@@ -146,6 +169,10 @@ typedef struct NetMessage {
         } left;
 
         struct {
+            NetGolfer golfers[NET_GOLFER_COUNT];
+        } golfers;
+
+        struct {
             // From a guest while waiting: its round trip to the hub, and the
             // round trip's variance, in milliseconds
             uint16_t roundTrip;
@@ -156,7 +183,7 @@ typedef struct NetMessage {
 
 // The most bytes that a message takes, but for a save, which takes its
 // bytes more
-#define NET_MESSAGE_SIZE_MAX 96
+#define NET_MESSAGE_SIZE_MAX 128
 #define NET_SAVE_MESSAGE_SIZE_MAX (5 + NET_SAVE_SIZE_MAX)
 
 // Writes the message into bytes, which hold NET_MESSAGE_SIZE_MAX, or

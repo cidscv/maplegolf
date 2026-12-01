@@ -311,6 +311,52 @@ static void TestLeft(void) {
     EXPECT(!DecodeNetMessage(bytes, 2, &decoded));
 }
 
+static void TestGolfers(void) {
+    NetMessage message = {.type = NET_MESSAGE_GOLFERS};
+    NetMessage decoded;
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    size_t length;
+    int i;
+
+    for (i = 0; i < NET_GOLFER_COUNT; i++) {
+        NetGolfer *golfer = &message.as.golfers.golfers[i];
+
+        strcpy(golfer->name, (i == 0) ? "Ten letter" : "Al");
+        golfer->body = (uint8_t)i;
+        golfer->isLefty = (uint8_t)(i == 3);
+        golfer->clubs = 13;
+        golfer->drive = (i == 0) ? NET_GOLFER_DRIVE_MAX : NET_GOLFER_DRIVE_MIN;
+        golfer->launch = -5;
+        golfer->spin = 100;
+        golfer->lie = 4;
+        golfer->mishit = -3;
+    }
+
+    decoded = RoundTrip(&message, 1 + (4 * 10) + 10 + (3 * 2));
+    for (i = 0; i < NET_GOLFER_COUNT; i++) {
+        const NetGolfer *a = &message.as.golfers.golfers[i];
+        const NetGolfer *b = &decoded.as.golfers.golfers[i];
+
+        EXPECT(strcmp(a->name, b->name) == 0);
+        EXPECT(a->body == b->body && a->isLefty == b->isLefty && a->clubs == b->clubs);
+        EXPECT(a->drive == b->drive && a->launch == b->launch && a->spin == b->spin);
+        EXPECT(a->lie == b->lie && a->mishit == b->mishit);
+    }
+
+    // Each value must be within its limit, and a name too long isn't sent
+    length = EncodeNetMessage(&message, bytes);
+    bytes[1 + 1 + 10 + 3] = (uint8_t)(NET_GOLFER_DRIVE_MAX + 1);
+    bytes[1 + 1 + 10 + 4] = (uint8_t)((NET_GOLFER_DRIVE_MAX + 1) >> 8);
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+    length = EncodeNetMessage(&message, bytes);
+    bytes[1 + 1 + 10] = NET_GOLFER_BODY_COUNT;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+    length = EncodeNetMessage(&message, bytes);
+    EXPECT(!DecodeNetMessage(bytes, length - 1, &decoded));
+    strcpy(message.as.golfers.golfers[1].name, "Elevenlongs");
+    EXPECT(EncodeNetMessage(&message, bytes) == 0);
+}
+
 static void TestPing(void) {
     NetMessage message = {.type = NET_MESSAGE_PING};
     NetMessage decoded;
@@ -373,6 +419,7 @@ int main(void) {
     TestInputs();
     TestLobby();
     TestPing();
+    TestGolfers();
     TestLeft();
     TestChoosesInputDelay();
     TestRefusesOthers();

@@ -115,6 +115,63 @@ SDL_COMPILE_TIME_ASSERT(aspect_size, sizeof(AspectChoice) == sizeof(int));
 SDL_COMPILE_TIME_ASSERT(fit_size, sizeof(FitChoice) == sizeof(int));
 
 #define FIELD(name) offsetof(Config, name)
+static const char *const f_GolferBodyNames[] = {"kid", "sherry", "azalea", "joe", NULL};
+// In the stock characters' order, which their club sets follow
+static const char *const f_GolferClubNames[] = {
+    "plum",
+    "charlie",
+    "maple",
+    "baby_mario",
+    "luigi",
+    "peach",
+    "sonny",
+    "wario",
+    "harry",
+    "mario",
+    "yoshi",
+    "donkey_kong",
+    "bowser",
+    "metal_mario",
+    NULL,
+};
+// A golfer's section's settings
+#define GOLFER(section, index, nameComment) \
+    {(section), \
+        "name", \
+        SETTING_TEXT, \
+        FIELD(golfers[index].name), \
+        0, \
+        CONFIG_GOLFER_NAME_SIZE, \
+        (nameComment)}, \
+        {(section), \
+            "body", \
+            SETTING_CHOICE, \
+            FIELD(golfers[index].body), \
+            0, \
+            0, \
+            NULL, \
+            f_GolferBodyNames}, \
+        {(section), "lefty", SETTING_BOOL, FIELD(golfers[index].isLefty), 0, 0, NULL}, \
+        {(section), \
+            "clubs_like", \
+            SETTING_CHOICE, \
+            FIELD(golfers[index].clubs), \
+            0, \
+            0, \
+            NULL, \
+            f_GolferClubNames}, \
+        {(section), \
+            "drive", \
+            SETTING_INT, \
+            FIELD(golfers[index].drive), \
+            CONFIG_GOLFER_DRIVE_MIN, \
+            CONFIG_GOLFER_DRIVE_MAX, \
+            NULL}, \
+        {(section), "launch", SETTING_INT, FIELD(golfers[index].launch), -5, 5, NULL}, \
+        {(section), "spin", SETTING_INT, FIELD(golfers[index].spin), -100, 100, NULL}, \
+        {(section), "lie", SETTING_INT, FIELD(golfers[index].lie), -4, 4, NULL}, { \
+        (section), "mishit", SETTING_INT, FIELD(golfers[index].mishit), -3, 4, NULL \
+    }
 #define CONTROL(key, control) {"controls", (key), SETTING_CONTROL, (control), 0, 0, NULL}
 
 static const Setting f_Settings[] = {
@@ -317,6 +374,20 @@ static const Setting f_Settings[] = {
         CONFIG_INPUT_DELAY_MAX,
         "For a host: the game's frames, a 30th of a second each, between a\n"
         "press and its effect, which hides the trip between the players"},
+    GOLFER(
+        "golfer1",
+        0,
+        "The Game Boy Color golfers, which the character creator edits: a name of\n"
+        "up to 10 letters; the body, kid, sherry, azalea or joe; lefty; whose clubs\n"
+        "theirs follow, plum, charlie, maple, baby_mario, luigi, peach, sonny,\n"
+        "wario, harry, mario, yoshi, donkey_kong, bowser or metal_mario; the drive,\n"
+        "150 to 400 yards; launch, -5 to 5 degrees; spin, -100, a fade, to 100, a\n"
+        "draw; lie, -4 to 4, how well from the rough and sand; and mishit, -3 to 4,\n"
+        "higher for fewer and smaller mishits"
+    ),
+    GOLFER("golfer2", 1, NULL),
+    GOLFER("golfer3", 2, NULL),
+    GOLFER("golfer4", 3, NULL),
     CONTROL("a", PAD_CONTROL_A),
     CONTROL("b", PAD_CONTROL_B),
     CONTROL("z", PAD_CONTROL_Z),
@@ -382,6 +453,22 @@ static const char f_ControlsComment[] =
 #    define DEFAULT_ANTIALIASING ANTIALIASING_4X
 #endif
 
+// The golfers as the port first made them: Kid an all-rounder with clubs
+// like Yoshi's, Sherry for control with Peach's, Azalea for finesse with
+// Baby Mario's, and Joe, left-handed, for power with Wario's
+static const GolferConfig f_DefaultGolfers[CONFIG_GOLFER_COUNT] = {
+    {"Kid", 0, false, 10, 250, 0, 0, 0, 1},
+    {"Sherry", 1, false, 5, 240, 0, 8, 2, 2},
+    {"Azalea", 2, false, 3, 235, 2, 0, 1, 4},
+    {"Joe", 3, true, 7, 270, 0, -10, -1, -2},
+};
+
+void SetDefaultGolfer(int slot, GolferConfig *golfer) {
+    if (slot >= 0 && slot < CONFIG_GOLFER_COUNT) {
+        *golfer = f_DefaultGolfers[slot];
+    }
+}
+
 void SetDefaultConfig(Config *config) {
     SDL_assert(config != NULL);
     SDL_zerop(config);
@@ -397,6 +484,7 @@ void SetDefaultConfig(Config *config) {
     config->directPort = CONFIG_DEFAULT_PORT;
     config->isInputDelayAuto = true;
     config->hasGbcGolfers = true;
+    SDL_memcpy(config->golfers, f_DefaultGolfers, sizeof(config->golfers));
     config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
     SetDefaultPadBindings(&config->bindings);
 }

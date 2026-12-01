@@ -170,6 +170,31 @@ int osPcTakeGameRequest(u32 request);
 void osPcSetDrawOptions(u32 options);
 int osPcHasDrawOption(u32 option);
 
+/* The port's Game Boy Color golfers, which the character creator edits:
+   each a Game Boy character on one of the four bodies, with clubs that
+   follow a stock set's, scaled to its drive. The platform sets them before
+   the game boots, and the game builds their clubs at its first frame's end;
+   online, every game has the host's. */
+#define OS_PC_GOLFER_COUNT 4
+#define OS_PC_GOLFER_NAME_SIZE 11 /* Ten letters and the NUL, as the Game Boy's */
+#define OS_PC_GOLFER_DRIVE_MIN 150
+#define OS_PC_GOLFER_DRIVE_MAX 400 /* The game's limit on a Game Boy club */
+
+typedef struct {
+    char name[OS_PC_GOLFER_NAME_SIZE]; /* Printable ASCII */
+    u8 body; /* 0 to 3: Kid, Sherry, Azalea, Joe */
+    u8 isLefty;
+    s8 templateSet; /* 0 to 13: the stock character whose clubs it follows */
+    s16 driveDistance; /* In yards, from the limits above */
+    s8 extraPitch; /* In degrees, -5 to 5, added to each club's launch */
+    s8 sideSpin; /* -100, a fade, to 100, a draw */
+    s8 lieRatingLevel; /* -4 to 4: how well it plays from the rough and sand */
+    s8 mishitResistance; /* -3 to 4: higher, the fewer and smaller mishits */
+} OSPcGolfer;
+
+void osPcSetGolfer(int slot, const OSPcGolfer *golfer);
+void osPcGetGolfer(int slot, OSPcGolfer *golfer);
+
 /* What the game tells the platform of itself at the end of each frame */
 #define OS_PC_STATUS_EVERYTHING_UNLOCKED 0x1u /* Its save has all that the unlock grants */
 /* From the game's thread: sets a status on or off */

@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.30)
 
 project(mariogolf64
-    VERSION 0.7.0
+    VERSION 0.8.0
     DESCRIPTION "Native port of the Mario Golf decompilation"
     LANGUAGES C
 )

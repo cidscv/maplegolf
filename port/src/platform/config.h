@@ -88,6 +88,24 @@ typedef enum FitChoice {
     FIT_STRETCH // The whole window
 } FitChoice;
 
+// The port's Game Boy Color golfers, which the character creator edits
+#define CONFIG_GOLFER_COUNT 4
+#define CONFIG_GOLFER_NAME_SIZE 11 // Ten letters and the NUL
+#define CONFIG_GOLFER_DRIVE_MIN 150
+#define CONFIG_GOLFER_DRIVE_MAX 400
+
+typedef struct GolferConfig {
+    char name[CONFIG_GOLFER_NAME_SIZE];
+    int body; // 0 to 3: Kid, Sherry, Azalea, Joe
+    bool isLefty;
+    int clubs; // 0 to 13: the stock character whose clubs the golfer's follow
+    int drive; // In yards
+    int launch; // Degrees added to each club's launch, -5 to 5
+    int spin; // -100, a fade, to 100, a draw
+    int lie; // -4 to 4: how well the golfer plays from the rough and sand
+    int mishit; // -3 to 4: higher, the fewer and smaller mishits
+} GolferConfig;
+
 typedef struct Config {
     char romPath[CONFIG_PATH_SIZE]; // Empty to look for the default
     int renderScale; // 0 to fit the display, or 1 to CONFIG_SCALE_MAX
@@ -126,6 +144,7 @@ typedef struct Config {
     bool canSkipFlight;
     // Whether Kid, Sherry, Azalea and Joe play, always but for tests
     bool hasGbcGolfers;
+    GolferConfig golfers[CONFIG_GOLFER_COUNT];
     PadBindings bindings;
 } Config;
 
@@ -134,6 +153,9 @@ typedef struct Config {
 typedef void (*ConfigProblemHandler)(void *context, int line, const char *problem);
 
 void SetDefaultConfig(Config *config);
+
+// Puts a golfer back as the port first made them
+void SetDefaultGolfer(int slot, GolferConfig *golfer);
 
 // Reads the settings that the text gives into config, which keeps the
 // rest. A line that it can't use changes nothing, and goes to the handler,

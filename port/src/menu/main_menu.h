@@ -40,6 +40,8 @@ typedef enum MainMenuChoice {
     // In the lobby
     MAIN_MENU_CHOICE_START_ONLINE, // For a host: start with who's there
     MAIN_MENU_CHOICE_LEAVE_LOBBY,
+    // Left the character creator, whose golfers GetMainMenuGolfers gives
+    MAIN_MENU_CHOICE_GOLFERS_DONE,
 } MainMenuChoice;
 
 // What the Multiplayer page holds, which the program keeps in its settings
@@ -52,6 +54,25 @@ typedef struct MainMenuOnline {
     bool isInputDelayAuto; // Chosen from the players' round trips
     int inputDelay;
 } MainMenuOnline;
+
+// The Game Boy Color golfers that the character creator edits, as the
+// settings keep them
+#define MAIN_MENU_GOLFER_COUNT 4
+#define MAIN_MENU_GOLFER_NAME_SIZE 11 // Ten letters and the NUL
+#define MAIN_MENU_GOLFER_DRIVE_MIN 150
+#define MAIN_MENU_GOLFER_DRIVE_MAX 400
+
+typedef struct MainMenuGolfer {
+    char name[MAIN_MENU_GOLFER_NAME_SIZE];
+    int body; // Kid, Sherry, Azalea, Joe
+    bool isLefty;
+    int clubs; // The stock character whose clubs the golfer's follow
+    int drive; // In yards
+    int launch; // -5 to 5 degrees
+    int spin; // -100, a fade, to 100, a draw
+    int lie; // -4 to 4
+    int mishit; // -3 to 4
+} MainMenuGolfer;
 
 // The lobby, as the program last heard
 typedef struct MainMenuLobby {
@@ -95,6 +116,14 @@ MainMenuChoice TakeMainMenuChoice(void);
 void SetMainMenuOnline(const MainMenuOnline *online, const char *builtInRelay);
 // What the Multiplayer page holds now
 void GetMainMenuOnline(MainMenuOnline *online);
+
+// Fills in the character creator, with the golfers that its reset puts back
+void SetMainMenuGolfers(
+    const MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT],
+    const MainMenuGolfer defaults[MAIN_MENU_GOLFER_COUNT]
+);
+// What the character creator holds now
+void GetMainMenuGolfers(MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT]);
 
 // Shows the lobby, or updates it
 void ShowMainMenuLobby(const MainMenuLobby *lobby);

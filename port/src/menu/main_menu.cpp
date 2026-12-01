@@ -45,7 +45,30 @@ enum class Page {
     Home,
     Multiplayer,
     Lobby,
+    Golfers, // The character creator
 };
+
+// The character creator's choices, in the settings' orders
+const char *const GOLFER_BODIES[] = {"Kid", "Sherry", "Azalea", "Joe"};
+const char *const GOLFER_CLUBS[] = {
+    "Plum",
+    "Charlie",
+    "Maple",
+    "Baby Mario",
+    "Luigi",
+    "Peach",
+    "Sonny",
+    "Wario",
+    "Harry",
+    "Mario",
+    "Yoshi",
+    "Donkey Kong",
+    "Bowser",
+    "Metal Mario",
+};
+// The character creator's panel starts higher, for its many rows
+constexpr float GOLFERS_TOP_SHARE = 0.22f;
+constexpr float GOLFERS_HEIGHT_SHARE = 0.74f;
 
 struct MainMenu {
     bool isOpen;
@@ -63,6 +86,8 @@ struct MainMenu {
     const char *chosenLabel;
     char problem[256]; // Why the last try to play online failed, or empty
     Uint64 copiedAt; // When the lobby's code was copied, or 0
+    MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT];
+    MainMenuGolfer defaultGolfers[MAIN_MENU_GOLFER_COUNT];
 };
 
 MainMenu f_MainMenu;
@@ -210,6 +235,10 @@ void LayOutHome(float scale) {
 
         f_MainMenu.problem[0] = '\0';
         GoTo(Page::Multiplayer, hasRelay ? "Host a game" : "Back");
+    }
+
+    if (MenuButton("Character creator", scale, true)) {
+        GoTo(Page::Golfers, "Back##golfers");
     }
 
     if (MenuButton("Settings", scale, true)) {
@@ -477,20 +506,178 @@ void LayOutLobby(float scale) {
     }
 }
 
+// The explanation of the character creator's row being laid out
+const char *f_GolferRowExplanation;
+
+// A tooltip over the last item, wrapped at a readable width
+void WrappedTooltip(const char *text) {
+    if (ImGui::BeginItemTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+// Shows the row's explanation over its control too, which a controller's
+// cursor shows it for
+void GolferTip() {
+    if (f_GolferRowExplanation != nullptr) {
+        WrappedTooltip(f_GolferRowExplanation);
+    }
+}
+
+// A row of the character creator: its label, then its control
+bool BeginGolferRow(const char *label, const char *explanation) {
+    f_GolferRowExplanation = explanation;
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(label);
+    if (explanation != nullptr) {
+        WrappedTooltip(explanation);
+    }
+
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    return true;
+}
+
+void LayOutGolfer(MainMenuGolfer *golfer, const MainMenuGolfer *defaults) {
+    if (!ImGui::BeginTable("golfer", 2, ImGuiTableFlags_SizingStretchProp)) {
+        return;
+    }
+
+    ImGui::TableSetupColumn("label", ImGuiTableColumnFlags_WidthStretch, 0.42f);
+    ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch, 0.58f);
+    BeginGolferRow(
+        "Name",
+        "Up to 10 letters, as on the Game Boy. It shows on the character select."
+    );
+    ImGui::InputText(
+        "##name",
+        golfer->name,
+        sizeof(golfer->name),
+        ImGuiInputTextFlags_CallbackCharFilter,
+        FilterNameCharacter
+    );
+    GolferTip();
+    BeginGolferRow(
+        "Body",
+        "Which of the Game Boy Color's four golfers they look like. It changes only their looks."
+    );
+    ImGui::Combo("##body", &golfer->body, GOLFER_BODIES, IM_ARRAYSIZE(GOLFER_BODIES));
+    GolferTip();
+    BeginGolferRow(
+        "Left-handed",
+        "Swings from the other side, which mirrors every curve: a lefty's draw bends right."
+    );
+    ImGui::Checkbox("##lefty", &golfer->isLefty);
+    GolferTip();
+    BeginGolferRow(
+        "Clubs like",
+        "Which N64 golfer's set of 13 clubs theirs copy: the gaps between clubs and each club's "
+        "launch, all stretched or shrunk to the drive below."
+    );
+    ImGui::Combo("##clubs", &golfer->clubs, GOLFER_CLUBS, IM_ARRAYSIZE(GOLFER_CLUBS));
+    GolferTip();
+    BeginGolferRow(
+        "Drive",
+        "How far the driver carries and rolls on a full, straight shot, in yards. Every other club "
+        "but the putter scales with it; the wedges by half as much."
+    );
+    ImGui::SliderInt(
+        "##drive",
+        &golfer->drive,
+        MAIN_MENU_GOLFER_DRIVE_MIN,
+        MAIN_MENU_GOLFER_DRIVE_MAX,
+        "%d yards"
+    );
+    GolferTip();
+    BeginGolferRow(
+        "Launch",
+        "Degrees added to every club's launch angle. Each club still goes as far, but higher shots "
+        "land steeper and roll less, which holds greens, and catch more of the wind; lower shots "
+        "run on further and stay out of it."
+    );
+    ImGui::SliderInt("##launch", &golfer->launch, -5, 5, "%+d degrees");
+    GolferTip();
+    BeginGolferRow(
+        "Spin",
+        "How every shot bends in the air. Above 0 is a draw: for a right-hander, it starts right "
+        "and curves left; below 0 is a fade, the other way. The club aims so the ball still lands "
+        "on your line. It also sets the Draw / Fade meter on the character select."
+    );
+    ImGui::SliderInt("##spin", &golfer->spin, -100, 100, "%+d");
+    GolferTip();
+    BeginGolferRow(
+        "Rough and sand",
+        "How little a bad lie costs: from the rough, deep rough, bunkers or bare ground, the ball "
+        "loses less power and goes less astray the higher this is."
+    );
+    ImGui::SliderInt("##lie", &golfer->lie, -4, 4, "%+d");
+    GolferTip();
+    BeginGolferRow(
+        "Mishit resistance",
+        "How forgiving the swing is. A late or early impact press sends the ball less off line the "
+        "higher this is. It also scales the curve from setting the impact point left or right, so "
+        "a forgiving golfer shapes shots on purpose less too."
+    );
+    ImGui::SliderInt("##mishit", &golfer->mishit, -3, 4, "%+d");
+    GolferTip();
+    ImGui::EndTable();
+    if (ImGui::Button("Reset to default")) {
+        *golfer = *defaults;
+    }
+}
+
+// The character creator: the Game Boy Color golfers' names and stats
+void LayOutGolfers(float scale) {
+    ImGui::SeparatorText("Character creator");
+    ImGui::TextWrapped(
+        "The Game Boy Color golfers, on the character select's bottom row. Changes take effect "
+        "when a game starts; online, everyone plays with the host's."
+    );
+    if (ImGui::BeginTabBar("golfers")) {
+        for (int i = 0; i < MAIN_MENU_GOLFER_COUNT; i++) {
+            char label[48];
+
+            SDL_snprintf(label, sizeof(label), "Slot %d", i + 1);
+            if (ImGui::BeginTabItem(label)) {
+                ImGui::PushID(i);
+                LayOutGolfer(&f_MainMenu.golfers[i], &f_MainMenu.defaultGolfers[i]);
+                ImGui::PopID();
+                ImGui::EndTabItem();
+            }
+        }
+
+        ImGui::EndTabBar();
+    }
+
+    ImGui::Spacing();
+    if (PanelButton("Back##golfers", scale, true) || IsBackPressed()) {
+        f_MainMenu.choice = MAIN_MENU_CHOICE_GOLFERS_DONE;
+        GoTo(Page::Home, "Character creator");
+    }
+}
+
 // The Multiplayer and lobby pages' panel, below the title
 void LayOutPanel(float width, float height, float scale) {
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+    const bool isGolfers = f_MainMenu.page == Page::Golfers;
+    // The character creator scrolls, should its rows not fit
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_AlwaysAutoResize | (isGolfers ? 0 : ImGuiWindowFlags_NoScrollbar);
     const float panelWidth = SDL_min(PANEL_WIDTH * scale, width);
 
     ImGui::SetNextWindowPos(
-        ImVec2(width * 0.5f, height * PANEL_TOP_SHARE),
+        ImVec2(width * 0.5f, height * (isGolfers ? GOLFERS_TOP_SHARE : PANEL_TOP_SHARE)),
         ImGuiCond_Always,
         ImVec2(0.5f, 0.0f)
     );
     ImGui::SetNextWindowSizeConstraints(
         ImVec2(panelWidth, 0.0f),
-        ImVec2(panelWidth, height * PANEL_HEIGHT_SHARE)
+        ImVec2(panelWidth, height * (isGolfers ? GOLFERS_HEIGHT_SHARE : PANEL_HEIGHT_SHARE))
     );
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * scale);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.04f, 0.07f, 0.13f, 0.90f));
@@ -501,6 +688,9 @@ void LayOutPanel(float width, float height, float scale) {
         ImGui::PushFont(nullptr, PANEL_TEXT_SIZE);
         if (f_MainMenu.page == Page::Multiplayer) {
             LayOutMultiplayer(scale);
+        }
+        else if (isGolfers) {
+            LayOutGolfers(scale);
         }
         else {
             LayOutLobby(scale);
@@ -624,6 +814,18 @@ MainMenuChoice TakeMainMenuChoice(void) {
 void SetMainMenuOnline(const MainMenuOnline *online, const char *builtInRelay) {
     f_MainMenu.online = *online;
     SDL_strlcpy(f_MainMenu.builtInRelay, builtInRelay, sizeof(f_MainMenu.builtInRelay));
+}
+
+void SetMainMenuGolfers(
+    const MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT],
+    const MainMenuGolfer defaults[MAIN_MENU_GOLFER_COUNT]
+) {
+    SDL_memcpy(f_MainMenu.golfers, golfers, sizeof(f_MainMenu.golfers));
+    SDL_memcpy(f_MainMenu.defaultGolfers, defaults, sizeof(f_MainMenu.defaultGolfers));
+}
+
+void GetMainMenuGolfers(MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT]) {
+    SDL_memcpy(golfers, f_MainMenu.golfers, sizeof(f_MainMenu.golfers));
 }
 
 void GetMainMenuOnline(MainMenuOnline *online) {

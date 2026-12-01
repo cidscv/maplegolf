@@ -232,9 +232,29 @@ over from it, with stats of the port's: Kid an all-rounder, Sherry for
 control, Azalea for finesse, and Joe, left-handed, for power. Their clubs
 follow similar N64 golfers', scaled to each one's drive, and the game
 builds them, as for a character brought over, with its test shots. No
-Game Boy is needed; online, every player has the host's. The character
-creator will edit them. `gbc_golfers = false`, in `[enhancements]`, leaves
-them out, as the tests' recordings need.
+Game Boy is needed; online, every player has the host's, which the host
+sends before the game starts. `gbc_golfers = false`, in `[enhancements]`,
+leaves them out, as the tests' recordings need.
+
+The main menu's **Character creator** edits them, a tab for each slot,
+with an explanation over each setting:
+
+- **Name**, up to 10 letters; **Body**, Kid, Sherry, Azalea or Joe, which
+  changes only their looks; and **Left-handed**, which mirrors every curve.
+- **Clubs like**: which N64 golfer's 13 clubs theirs copy, stretched or
+  shrunk to the **Drive**, from 150 to 400 yards, the game's limit; the
+  wedges scale by half as much, and the putter not at all.
+- **Launch**, -5 to 5 degrees on every club: each still goes as far, but
+  higher shots land steeper and roll less, and catch more wind.
+- **Spin**: how every shot bends, a draw above 0 and a fade below; the club
+  aims so that the ball still lands on the line. It also sets the Draw /
+  Fade meter on the character select, which nothing else reads.
+- **Rough and sand**: how little a bad lie costs in power and accuracy.
+- **Mishit resistance**: how little a late or early impact press sends the
+  ball off line, which also scales the curve from setting the impact point
+  left or right.
+- **Reset to default** puts the slot's golfer back as the port made them. Leaving the page keeps them, in `[golfer1]` to `[golfer4]`, and
+they play from the next game's start.
 
 The **Cheats** tab's **Unlock everything** unlocks every character and
 course in the save, Mario's Star too, with the Ring Shot stars and birdie

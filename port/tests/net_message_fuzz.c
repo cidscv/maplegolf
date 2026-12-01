@@ -64,6 +64,24 @@ static void CheckLimits(const NetMessage *message) {
         case NET_MESSAGE_LEFT:
             FUZZ_CHECK(message->as.left.playerIndex < NET_PLAYER_MAX);
             break;
+        case NET_MESSAGE_GOLFERS:
+            for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+                const NetGolfer *golfer = &message->as.golfers.golfers[i];
+
+                FUZZ_CHECK(strlen(golfer->name) <= NET_GOLFER_NAME_MAX);
+                CheckName(golfer->name);
+                FUZZ_CHECK(golfer->body < NET_GOLFER_BODY_COUNT && golfer->isLefty <= 1);
+                FUZZ_CHECK(golfer->clubs < NET_GOLFER_CLUBS_COUNT);
+                FUZZ_CHECK(
+                    golfer->drive >= NET_GOLFER_DRIVE_MIN && golfer->drive <= NET_GOLFER_DRIVE_MAX
+                );
+                FUZZ_CHECK(golfer->launch >= -5 && golfer->launch <= 5);
+                FUZZ_CHECK(golfer->spin >= -100 && golfer->spin <= 100);
+                FUZZ_CHECK(golfer->lie >= -4 && golfer->lie <= 4);
+                FUZZ_CHECK(golfer->mishit >= -3 && golfer->mishit <= 4);
+            }
+
+            break;
         case NET_MESSAGE_REFUSE:
         case NET_MESSAGE_PING:
             break;

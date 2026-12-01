@@ -4069,19 +4069,6 @@ void GenerateClubSet(s32 setIndex, GameBoyCharacter *gameBoyCharacter) {
 // The port's Game Boy Color golfers, which play without the Game Boy: each
 // a Game Boy character on its golfer's body, its clubs a stock set's scaled
 // to its drive, and its own handling
-typedef struct PcGolfer {
-    const char *name;
-    u8 golferIndex; // Kid, Sherry, Azalea, Joe
-    UBoolean8 isLefty;
-    s8 templateSet; // The stock set that its clubs follow
-    s16 driveDistance; // In yards, which the driver reaches
-    s8 extraPitch; // In degrees, added to each club's launch
-    s8 sideSpin; // Each club's, from -100, a fade, to 100, a draw
-    s8 shotCurve; // From -4 to 4
-    s8 lieRatingLevel; // From -4 to 4, f_LieRatingPercents' index less 4
-    s8 mishitResistance; // Each point takes 9 from a mishit's scale of 110
-} PcGolfer;
-
 // The Game Boy characters' bodies, after the stock characters
 #    define PC_GOLFER_FIRST_SET 14
 #    define PC_GOLFER_LEVEL 30
@@ -4089,32 +4076,37 @@ typedef struct PcGolfer {
 // lengths change by half as much
 #    define PC_GOLFER_FIRST_WEDGE 11
 #    define PC_GOLFER_PUTTER 13
+#    define PC_GOLFER_LAST_TEMPLATE_SET 13
+#    define PC_GOLFER_LAST_BODY 3
 
-static const PcGolfer f_PcGolfers[GAME_BOY_CHARACTER_COUNT] = {
-    // An all-rounder, straight, as Yoshi plays
-    {"Kid", 0, FALSE, 10, 250, 0, 0, 0, 0, 1},
-    // Control: a slight draw, and better from the rough and the sand
-    {"Sherry", 1, FALSE, 5, 240, 0, 8, 1, 2, 2},
-    // Finesse: high, soft shots, and the fewest mishits
-    {"Azalea", 2, FALSE, 3, 235, 2, 0, 0, 1, 4},
-    // Power, left-handed: a slight fade, and more mishits
-    {"Joe", 3, TRUE, 7, 270, 0, -10, -1, -1, -2},
-};
 static Boolean f_ArePcGolferClubsBuilt = FALSE;
 
 static s32 PcClamp(s32 value, s32 low, s32 high) {
     return (value < low) ? low : (value > high) ? high : value;
 }
 
+// The platform's golfer for a slot, within the limits that the game takes
+static void GetPcGolfer(s32 slot, OSPcGolfer *golfer) {
+    osPcGetGolfer(slot, golfer);
+    golfer->body = PcClamp(golfer->body, 0, PC_GOLFER_LAST_BODY);
+    golfer->templateSet = PcClamp(golfer->templateSet, 0, PC_GOLFER_LAST_TEMPLATE_SET);
+    golfer->driveDistance =
+        PcClamp(golfer->driveDistance, OS_PC_GOLFER_DRIVE_MIN, OS_PC_GOLFER_DRIVE_MAX);
+}
+
 // Fills a Game Boy character's slot from its PcGolfer, as a cartridge's
 // would be, with its clubs' stats from the template set
 static void FillPcGolfer(s32 slot) {
-    const PcGolfer *golfer = &f_PcGolfers[slot];
+    OSPcGolfer golferData;
+    const OSPcGolfer *golfer = &golferData;
     GameBoyCharacter *character = &g_GameBoyCharacters[slot];
-    const Club *template = GetClub(golfer->templateSet * CLUB_SET_SIZE);
-    f32 scale = (f32)golfer->driveDistance / template->distance;
+    const Club *template;
+    f32 scale;
     s32 index;
 
+    GetPcGolfer(slot, &golferData);
+    template = GetClub(golfer->templateSet * CLUB_SET_SIZE);
+    scale = (f32)golfer->driveDistance / template->distance;
     bzero(character, sizeof(*character));
     character->status = GAME_BOY_CHARACTER_STATUS_PRESENT;
     for (index = 0; golfer->name[index] != '\0' && index < GAME_BOY_CHARACTER_NAME_LENGTH - 1;
@@ -4126,11 +4118,15 @@ static void FillPcGolfer(s32 slot) {
             (letter >= 'a' && letter <= 'z') ? (char)(letter + LOWERCASE_CODE_OFFSET) : letter;
     }
 
-    character->golferIndex = golfer->golferIndex;
+    character->golferIndex = golfer->body;
     character->isLefty = golfer->isLefty;
     character->level = PC_GOLFER_LEVEL;
     character->clubPitch = golfer->extraPitch;
-    character->shotCurve = golfer->shotCurve;
+    // Shown on the character select's curve meter, which nothing else reads:
+    // a block for each 25 of the side spin, or part of 25
+    character->shotCurve = (golfer->sideSpin > 0) ? (golfer->sideSpin + 24) / 25 :
+        (golfer->sideSpin < 0)                    ? -((-golfer->sideSpin + 24) / 25) :
+                                                    0;
     character->lieRatingLevel = golfer->lieRatingLevel;
     character->mishitResistance = golfer->mishitResistance;
     character->ballType = GAME_BOY_BALL_TYPE_PLAIN;
@@ -4152,11 +4148,13 @@ static void FillPcGolfer(s32 slot) {
 // Builds a Game Boy golfer's clubs from its stats, as GenerateClubSet does,
 // but for the putter, which the Game Boy has no stats for: the template's
 static void BuildPcGolferClubs(s32 slot) {
-    const PcGolfer *golfer = &f_PcGolfers[slot];
+    OSPcGolfer golferData;
+    const OSPcGolfer *golfer = &golferData;
     GameBoyCharacter *character = &g_GameBoyCharacters[slot];
     s32 setIndex = PC_GOLFER_FIRST_SET + slot;
     ClubType type;
 
+    GetPcGolfer(slot, &golferData);
     for (type = 0; type < GAME_BOY_CLUB_COUNT; type++) {
         Club *club = GetClub((setIndex * CLUB_SET_SIZE) + type);
         s32 lieIndex = character->lieRatingLevel + LIE_RATING_LEVEL_MAX;

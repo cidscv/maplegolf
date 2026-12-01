@@ -13,6 +13,7 @@
 #define LOBBY_HEADER_SIZE 4
 #define PING_SIZE 5
 #define LEFT_SIZE 2
+#define GOLFER_FIXED_SIZE 9
 #define INPUTS_HEADER_SIZE 7
 #define PAD_SIZE 4
 
@@ -213,6 +214,33 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
         case NET_MESSAGE_LEFT:
             bytes[1] = message->as.left.playerIndex;
             return LEFT_SIZE;
+        case NET_MESSAGE_GOLFERS: {
+            size_t size = 1;
+
+            for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+                const NetGolfer *golfer = &message->as.golfers.golfers[i];
+                size_t length = strlen(golfer->name);
+
+                if (length > NET_GOLFER_NAME_MAX) {
+                    return 0;
+                }
+
+                bytes[size] = (uint8_t)length;
+                memcpy(bytes + size + 1, golfer->name, length);
+                size += 1 + length;
+                bytes[size] = golfer->body;
+                bytes[size + 1] = golfer->isLefty;
+                bytes[size + 2] = golfer->clubs;
+                Put16(bytes + size + 3, golfer->drive);
+                bytes[size + 5] = (uint8_t)golfer->launch;
+                bytes[size + 6] = (uint8_t)golfer->spin;
+                bytes[size + 7] = (uint8_t)golfer->lie;
+                bytes[size + 8] = (uint8_t)golfer->mishit;
+                size += GOLFER_FIXED_SIZE;
+            }
+
+            return size;
+        }
         case NET_MESSAGE_PING:
             Put16(bytes + 1, message->as.ping.roundTrip);
             Put16(bytes + 3, message->as.ping.variance);
@@ -396,6 +424,59 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
 
                 return at == length;
             }
+        }
+        case NET_MESSAGE_GOLFERS: {
+            size_t at = 1;
+
+            for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+                NetGolfer *golfer = &message->as.golfers.golfers[i];
+                size_t nameLength;
+
+                if (at >= length || bytes[at] > NET_GOLFER_NAME_MAX) {
+                    return false;
+                }
+
+                nameLength = bytes[at];
+                if (at + 1 + nameLength + GOLFER_FIXED_SIZE > length) {
+                    return false;
+                }
+
+                for (size_t j = 0; j < nameLength; j++) {
+                    if (!IsNameCharacter(bytes[at + 1 + j])) {
+                        return false;
+                    }
+                }
+
+                memcpy(golfer->name, bytes + at + 1, nameLength);
+                golfer->name[nameLength] = '\0';
+                at += 1 + nameLength;
+                golfer->body = bytes[at];
+                golfer->isLefty = bytes[at + 1];
+                golfer->clubs = bytes[at + 2];
+                golfer->drive = Get16(bytes + at + 3);
+                golfer->launch = (int8_t)bytes[at + 5];
+                golfer->spin = (int8_t)bytes[at + 6];
+                golfer->lie = (int8_t)bytes[at + 7];
+                golfer->mishit = (int8_t)bytes[at + 8];
+                at += GOLFER_FIXED_SIZE;
+                if (golfer->body >= NET_GOLFER_BODY_COUNT ||
+                    golfer->isLefty > 1 ||
+                    golfer->clubs >= NET_GOLFER_CLUBS_COUNT ||
+                    golfer->drive < NET_GOLFER_DRIVE_MIN ||
+                    golfer->drive > NET_GOLFER_DRIVE_MAX ||
+                    golfer->launch < -5 ||
+                    golfer->launch > 5 ||
+                    golfer->spin < -100 ||
+                    golfer->spin > 100 ||
+                    golfer->lie < -4 ||
+                    golfer->lie > 4 ||
+                    golfer->mishit < -3 ||
+                    golfer->mishit > 4) {
+                    return false;
+                }
+            }
+
+            return at == length;
         }
         case NET_MESSAGE_LEFT:
             if (length != LEFT_SIZE) {

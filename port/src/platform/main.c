@@ -100,6 +100,8 @@ static SDL_GPUDevice *f_Device;
 static bool f_IsQuitting;
 // To start the program again once it quits, back to the main menu
 static bool f_IsRestarting;
+// Whether a menu changed the settings since they were last saved
+static bool f_AreMenuSettingsChanged;
 // Restarting, whether the game comes back to the relay's room it played in:
 // its code and this game's token
 static bool f_IsReturningToRoom;
@@ -836,6 +838,143 @@ static u32 DrawOptionsOf(const Config *config) {
                                                  0u;
 }
 
+// The golfers' limits, which the settings, online play and the game share
+SDL_COMPILE_TIME_ASSERT(golfer_count, CONFIG_GOLFER_COUNT == OS_PC_GOLFER_COUNT);
+SDL_COMPILE_TIME_ASSERT(net_golfer_count, CONFIG_GOLFER_COUNT == NET_GOLFER_COUNT);
+SDL_COMPILE_TIME_ASSERT(golfer_name, CONFIG_GOLFER_NAME_SIZE == OS_PC_GOLFER_NAME_SIZE);
+SDL_COMPILE_TIME_ASSERT(net_golfer_name, CONFIG_GOLFER_NAME_SIZE == NET_GOLFER_NAME_MAX + 1);
+SDL_COMPILE_TIME_ASSERT(golfer_drive_max, CONFIG_GOLFER_DRIVE_MAX == OS_PC_GOLFER_DRIVE_MAX);
+SDL_COMPILE_TIME_ASSERT(net_golfer_drive_max, CONFIG_GOLFER_DRIVE_MAX == NET_GOLFER_DRIVE_MAX);
+SDL_COMPILE_TIME_ASSERT(golfer_drive_min, CONFIG_GOLFER_DRIVE_MIN == OS_PC_GOLFER_DRIVE_MIN);
+SDL_COMPILE_TIME_ASSERT(net_golfer_drive_min, CONFIG_GOLFER_DRIVE_MIN == NET_GOLFER_DRIVE_MIN);
+
+// A golfer of the settings as online play sends it, with its name cleaned
+static void DescribeNetGolfer(const GolferConfig *golfer, NetGolfer *net) {
+    char name[NET_NAME_SIZE];
+
+    SDL_zerop(net);
+    CleanNetName(golfer->name, name);
+    SDL_strlcpy(net->name, name, sizeof(net->name));
+    net->body = (uint8_t)SDL_clamp(golfer->body, 0, NET_GOLFER_BODY_COUNT - 1);
+    net->isLefty = golfer->isLefty ? 1 : 0;
+    net->clubs = (uint8_t)SDL_clamp(golfer->clubs, 0, NET_GOLFER_CLUBS_COUNT - 1);
+    net->drive =
+        (uint16_t)SDL_clamp(golfer->drive, CONFIG_GOLFER_DRIVE_MIN, CONFIG_GOLFER_DRIVE_MAX);
+    net->launch = (int8_t)SDL_clamp(golfer->launch, -5, 5);
+    net->spin = (int8_t)SDL_clamp(golfer->spin, -100, 100);
+    net->lie = (int8_t)SDL_clamp(golfer->lie, -4, 4);
+    net->mishit = (int8_t)SDL_clamp(golfer->mishit, -3, 4);
+}
+
+// Gives the game its Game Boy Color golfers, before it boots
+static void UseGolfers(const NetGolfer golfers[NET_GOLFER_COUNT]) {
+    for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+        OSPcGolfer golfer;
+
+        SDL_zero(golfer);
+        SDL_strlcpy(golfer.name, golfers[i].name, sizeof(golfer.name));
+        golfer.body = golfers[i].body;
+        golfer.isLefty = golfers[i].isLefty;
+        golfer.templateSet = (s8)golfers[i].clubs;
+        golfer.driveDistance = (s16)golfers[i].drive;
+        golfer.extraPitch = golfers[i].launch;
+        golfer.sideSpin = golfers[i].spin;
+        golfer.lieRatingLevel = golfers[i].lie;
+        golfer.mishitResistance = golfers[i].mishit;
+        osPcSetGolfer(i, &golfer);
+    }
+}
+
+static void UseGolfersOf(const Config *config) {
+    NetGolfer golfers[NET_GOLFER_COUNT];
+
+    for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+        DescribeNetGolfer(&config->golfers[i], &golfers[i]);
+    }
+
+    UseGolfers(golfers);
+}
+
+SDL_COMPILE_TIME_ASSERT(menu_golfer_count, MAIN_MENU_GOLFER_COUNT == CONFIG_GOLFER_COUNT);
+SDL_COMPILE_TIME_ASSERT(menu_golfer_name, MAIN_MENU_GOLFER_NAME_SIZE == CONFIG_GOLFER_NAME_SIZE);
+SDL_COMPILE_TIME_ASSERT(menu_golfer_min, MAIN_MENU_GOLFER_DRIVE_MIN == CONFIG_GOLFER_DRIVE_MIN);
+SDL_COMPILE_TIME_ASSERT(menu_golfer_max, MAIN_MENU_GOLFER_DRIVE_MAX == CONFIG_GOLFER_DRIVE_MAX);
+
+static void DescribeMenuGolfer(const GolferConfig *golfer, MainMenuGolfer *menu) {
+    SDL_zerop(menu);
+    SDL_strlcpy(menu->name, golfer->name, sizeof(menu->name));
+    menu->body = golfer->body;
+    menu->isLefty = golfer->isLefty;
+    menu->clubs = golfer->clubs;
+    menu->drive = golfer->drive;
+    menu->launch = golfer->launch;
+    menu->spin = golfer->spin;
+    menu->lie = golfer->lie;
+    menu->mishit = golfer->mishit;
+}
+
+// Fills the character creator with the settings' golfers, and the port's
+// first ones for its reset
+static void DescribeGolfers(void) {
+    MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT];
+    MainMenuGolfer defaults[MAIN_MENU_GOLFER_COUNT];
+
+    for (int i = 0; i < MAIN_MENU_GOLFER_COUNT; i++) {
+        GolferConfig golfer;
+
+        DescribeMenuGolfer(&f_Config.golfers[i], &golfers[i]);
+        SetDefaultGolfer(i, &golfer);
+        DescribeMenuGolfer(&golfer, &defaults[i]);
+    }
+
+    SetMainMenuGolfers(golfers, defaults);
+}
+
+// Keeps what the character creator holds in the settings, for the game to
+// play with when it starts
+static void KeepGolfers(void) {
+    MainMenuGolfer golfers[MAIN_MENU_GOLFER_COUNT];
+
+    GetMainMenuGolfers(golfers);
+    for (int i = 0; i < MAIN_MENU_GOLFER_COUNT; i++) {
+        GolferConfig *golfer = &f_Config.golfers[i];
+        NetGolfer clean;
+
+        SDL_strlcpy(golfer->name, golfers[i].name, sizeof(golfer->name));
+        golfer->body = golfers[i].body;
+        golfer->isLefty = golfers[i].isLefty;
+        golfer->clubs = golfers[i].clubs;
+        golfer->drive = golfers[i].drive;
+        golfer->launch = golfers[i].launch;
+        golfer->spin = golfers[i].spin;
+        golfer->lie = golfers[i].lie;
+        golfer->mishit = golfers[i].mishit;
+        // Kept as the game will take it, within its limits, with no name a
+        // golfer's first name
+        DescribeNetGolfer(golfer, &clean);
+        if (clean.name[0] == '\0') {
+            GolferConfig first;
+
+            SetDefaultGolfer(i, &first);
+            SDL_strlcpy(clean.name, first.name, sizeof(clean.name));
+        }
+
+        SDL_strlcpy(golfer->name, clean.name, sizeof(golfer->name));
+        golfer->body = clean.body;
+        golfer->clubs = clean.clubs;
+        golfer->drive = clean.drive;
+        golfer->launch = clean.launch;
+        golfer->spin = clean.spin;
+        golfer->lie = clean.lie;
+        golfer->mishit = clean.mishit;
+    }
+
+    f_AreMenuSettingsChanged = true;
+    UseGolfersOf(&f_Config);
+    DescribeGolfers();
+    SDL_Log("Kept the character creator's golfers");
+}
+
 // Asks the game to unlock everything in its save, if the menu's Cheats
 // page says to; never online, as every player's save must stay the same
 static void TakeUnlockRequest(void) {
@@ -1136,7 +1275,6 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
 // While the settings menu is open, no retraces come, so the game and its
 // music wait, and the window shows the last frame under the menu. Closing
 // it saves what changed, and keeps from the game the buttons still held.
-static bool f_AreMenuSettingsChanged;
 
 // Saves the settings, if the menus changed them
 static void StoreChangedSettings(void) {
@@ -1206,6 +1344,8 @@ static void RunSettingsMenu(void) {
 }
 
 static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t romSize);
+static void DescribeGolfers(void);
+static void KeepGolfers(void);
 static bool ReturnToRoomFromMenu(const Options *options, const uint8_t *rom, size_t romSize);
 static void DescribeOnlineSettings(MainMenuOnline *online);
 
@@ -1254,6 +1394,7 @@ static bool RunMainMenu(Options *options, const uint8_t *rom, size_t romSize) {
     OpenMainMenu(version);
     DescribeOnlineSettings(&online);
     SetMainMenuOnline(&online, MG64_DEFAULT_RELAY);
+    DescribeGolfers();
     // After an online session, straight back to its room's lobby
     if (options->returnRoomCode != NULL) {
         if (ReturnToRoomFromMenu(options, rom, romSize)) {
@@ -1286,6 +1427,9 @@ static bool RunMainMenu(Options *options, const uint8_t *rom, size_t romSize) {
                     CloseMainMenu();
                 }
 
+                break;
+            case MAIN_MENU_CHOICE_GOLFERS_DONE:
+                KeepGolfers();
                 break;
             case MAIN_MENU_CHOICE_START_ONLINE:
             case MAIN_MENU_CHOICE_LEAVE_LOBBY:
@@ -1769,6 +1913,10 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
     }
 
     netplay->gameOptions = GameOptionsOf(&f_Config);
+    for (int i = 0; i < NET_GOLFER_COUNT; i++) {
+        DescribeNetGolfer(&f_Config.golfers[i], &netplay->golfers[i]);
+    }
+
     isStarted = StartNetplay(netplay, wait);
     SDL_free(save);
     netplay->save = NULL;
@@ -1783,6 +1931,13 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
     }
 
     osPcSetGameOptions(GetNetplayGameOptions());
+    {
+        NetGolfer golfers[NET_GOLFER_COUNT];
+
+        GetNetplayGolfers(golfers);
+        UseGolfers(golfers);
+    }
+
     SDL_Log("Online: playing by the host's enhancements, 0x%" SDL_PRIx32, GetNetplayGameOptions());
     sharedSave = GetNetplaySave(&sharedSize);
     UseSaveMemoryImage(sharedSave, sharedSize);
@@ -2433,6 +2588,7 @@ int main(int argc, char *argv[]) {
     f_IsHeadless = options.isHeadless;
     osPcSetGameOptions(GameOptionsOf(&f_Config));
     osPcSetDrawOptions(DrawOptionsOf(&f_Config));
+    UseGolfersOf(&f_Config);
 
     UseSaveMemoryPath(&options);
     if (!StartRecording(options.recordingPath)) {

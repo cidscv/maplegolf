@@ -54,6 +54,8 @@ typedef struct NetplayOptions {
     // For a host: the options of the game's play, os_pc.h's, that every
     // player's game plays by
     uint32_t gameOptions;
+    // For a host: the Game Boy Color golfers that every game plays with
+    NetGolfer golfers[NET_GOLFER_COUNT];
     // How long to wait for news between asks of the wait, in milliseconds;
     // 0 when the wait takes its own time, as a menu's frame does
     int waitMs;
@@ -146,6 +148,9 @@ bool GetNetplayPad(long frame, int playerIndex, NetPad *pad);
 // The options of the game's play that every player's game plays by, the
 // host's
 uint32_t GetNetplayGameOptions(void);
+
+// The Game Boy Color golfers that every player's game plays with, the host's
+void GetNetplayGolfers(NetGolfer golfers[NET_GOLFER_COUNT]);
 
 // The save that every player's game starts from, which the host sent, or
 // NULL with size 0 for none. It lasts until StopNetplay.

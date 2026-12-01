@@ -36,8 +36,31 @@ static int ParseOverDefaults(const char *text, Config *config, Problems *problem
     return ParseConfig(text, SDL_strlen(text), config, NoteProblem, problems);
 }
 
+static bool IsSameGolfer(const GolferConfig *a, const GolferConfig *b) {
+    return SDL_strcmp(a->name, b->name) == 0 &&
+        a->body == b->body &&
+        a->isLefty == b->isLefty &&
+        a->clubs == b->clubs &&
+        a->drive == b->drive &&
+        a->launch == b->launch &&
+        a->spin == b->spin &&
+        a->lie == b->lie &&
+        a->mishit == b->mishit;
+}
+
+static bool AreSameGolfers(const Config *a, const Config *b) {
+    for (int i = 0; i < CONFIG_GOLFER_COUNT; i++) {
+        if (!IsSameGolfer(&a->golfers[i], &b->golfers[i])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static bool IsSameConfig(const Config *a, const Config *b) {
-    return SDL_strcmp(a->romPath, b->romPath) == 0 &&
+    return AreSameGolfers(a, b) &&
+        SDL_strcmp(a->romPath, b->romPath) == 0 &&
         a->renderScale == b->renderScale &&
         a->renderHeight == b->renderHeight &&
         a->isFullscreen == b->isFullscreen &&
@@ -104,6 +127,9 @@ static void TestDefaults(void) {
     EXPECT(config.isInputDelayAuto && config.inputDelay == 3);
     EXPECT(!config.isAlwaysNight && !config.hasClearSkies && !config.hasEasyShot);
     EXPECT(!config.hasTapIn && !config.canSkipFlight && config.hasGbcGolfers);
+    EXPECT(SDL_strcmp(config.golfers[0].name, "Kid") == 0 && config.golfers[0].drive == 250);
+    EXPECT(SDL_strcmp(config.golfers[3].name, "Joe") == 0 && config.golfers[3].isLefty);
+    EXPECT(config.golfers[3].body == 3 && config.golfers[3].clubs == 7);
     EXPECT(config.groundGrain == GRAIN_ORIGINAL);
     EXPECT(SDL_memcmp(&config.bindings, &bindings, sizeof(bindings)) == 0);
 }
@@ -170,6 +196,19 @@ static void TestEverySettingReadsBack(void) {
     written.groundGrain = GRAIN_OFF;
     written.canSkipFlight = true;
     written.hasGbcGolfers = false;
+    for (int i = 0; i < CONFIG_GOLFER_COUNT; i++) {
+        GolferConfig *golfer = &written.golfers[i];
+
+        SDL_strlcpy(golfer->name, (i == 0) ? "Ten letter" : "A", sizeof(golfer->name));
+        golfer->body = 3 - i;
+        golfer->isLefty = (i % 2) == 0;
+        golfer->clubs = (i == 0) ? 13 : 0;
+        golfer->drive = (i == 0) ? CONFIG_GOLFER_DRIVE_MAX : CONFIG_GOLFER_DRIVE_MIN;
+        golfer->launch = (i == 0) ? 5 : -5;
+        golfer->spin = (i == 0) ? 100 : -100;
+        golfer->lie = (i == 0) ? 4 : -4;
+        golfer->mishit = (i == 0) ? 4 : -3;
+    }
     written.inputDelay = CONFIG_INPUT_DELAY_MAX;
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {
         ClearPadSources(&written.bindings, (PadControl)control);
@@ -227,6 +266,24 @@ static void TestEverySettingReadsBack(void) {
 }
 
 // --- Each setting's values ---
+
+// A golfer's drive and name keep within their limits, and their choices
+// read by name
+static void TestGolferLimits(void) {
+    Config config;
+
+    EXPECT(AcceptsSetting("golfer2", "drive = 400", &config) && config.golfers[1].drive == 400);
+    EXPECT(!AcceptsSetting("golfer2", "drive = 401", &config));
+    EXPECT(!AcceptsSetting("golfer2", "drive = 149", &config));
+    EXPECT(!AcceptsSetting("golfer4", "name = Eleven lets", &config));
+    EXPECT(AcceptsSetting("golfer4", "body = azalea", &config) && config.golfers[3].body == 2);
+    EXPECT(
+        AcceptsSetting("golfer1", "clubs_like = metal_mario", &config) &&
+        config.golfers[0].clubs == 13
+    );
+    EXPECT(!AcceptsSetting("golfer1", "clubs_like = kid", &config));
+    EXPECT(!AcceptsSetting("golfer5", "drive = 200", &config));
+}
 
 // An online address reads as given, up to its room
 static void TestOnlineAddresses(void) {
@@ -661,6 +718,7 @@ int main(void) {
     TestDefaultsReadBack();
     TestEverySettingReadsBack();
     TestOnlineAddresses();
+    TestGolferLimits();
     TestBooleans();
     TestIntegerLimits();
     TestWindowSizeLimits();
