@@ -10,7 +10,11 @@
 #define STATE_HEADER_SIZE 7
 #define HASH_SIZE 8
 #define DESYNC_SIZE 8
-#define LOBBY_SIZE 3
+#define LOBBY_HEADER_SIZE 4
+#define PING_SIZE 5
+#define LEFT_SIZE 2
+#define INPUTS_HEADER_SIZE 7
+#define PAD_SIZE 4
 
 static void Put16(uint8_t *bytes, uint16_t value) {
     bytes[0] = (uint8_t)value;
@@ -39,6 +43,74 @@ static uint64_t Get64(const uint8_t *bytes) {
     return Get32(bytes) | ((uint64_t)Get32(bytes + 4) << 32);
 }
 
+static bool IsNameCharacter(uint8_t character) {
+    return character >= 0x20 && character <= 0x7E;
+}
+
+// Writes a name as its length and its bytes, and gives the bytes written
+static size_t PutName(uint8_t *bytes, const char *name) {
+    size_t length = strlen(name);
+
+    if (length > NET_NAME_MAX) {
+        length = NET_NAME_MAX;
+    }
+
+    bytes[0] = (uint8_t)length;
+    memcpy(bytes + 1, name, length);
+    return 1 + length;
+}
+
+// Reads a name of printable ASCII from what's left of a message, and gives
+// the bytes read, or 0 if they aren't a name
+static size_t GetName(const uint8_t *bytes, size_t left, char *name) {
+    size_t length;
+
+    if (left < 1) {
+        return 0;
+    }
+
+    length = bytes[0];
+    if (length > NET_NAME_MAX || left < 1 + length) {
+        return 0;
+    }
+
+    for (size_t i = 0; i < length; i++) {
+        if (!IsNameCharacter(bytes[1 + i])) {
+            return 0;
+        }
+    }
+
+    memcpy(name, bytes + 1, length);
+    name[length] = '\0';
+    return 1 + length;
+}
+
+void CleanNetName(const char *name, char clean[NET_NAME_SIZE]) {
+    size_t start = 0;
+    size_t length = 0;
+
+    while (name[start] == ' ') {
+        start++;
+    }
+
+    for (size_t i = start; name[i] != '\0' && length < NET_NAME_MAX; i++) {
+        const uint8_t character = (uint8_t)name[i];
+
+        // A character of several bytes in UTF-8 becomes one '?'
+        if (character >= 0x80 && character < 0xC0) {
+            continue;
+        }
+
+        clean[length++] = IsNameCharacter(character) ? (char)character : '?';
+    }
+
+    while (length > 0 && clean[length - 1] == ' ') {
+        length--;
+    }
+
+    clean[length] = '\0';
+}
+
 size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
     bytes[0] = (uint8_t)message->type;
     switch (message->type) {
@@ -47,7 +119,7 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
             Put16(bytes + 5, message->as.hello.version);
             Put32(bytes + 7, message->as.hello.romChecksum);
             Put32(bytes + 11, message->as.hello.buildChecksum);
-            return HELLO_SIZE;
+            return HELLO_SIZE + PutName(bytes + HELLO_SIZE, message->as.hello.name);
         case NET_MESSAGE_START:
             bytes[1] = message->as.start.playerIndex;
             bytes[2] = message->as.start.playerCount;
@@ -95,10 +167,55 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
             bytes[5] = message->as.desync.playerIndex;
             Put16(bytes + 6, message->as.desync.differences);
             return DESYNC_SIZE;
-        case NET_MESSAGE_LOBBY:
+        case NET_MESSAGE_INPUTS: {
+            const uint8_t count = message->as.inputs.count;
+
+            if (count == 0 || count > NET_INPUT_BATCH_MAX) {
+                return 0;
+            }
+
+            bytes[1] = message->as.inputs.playerIndex;
+            Put32(bytes + 2, message->as.inputs.firstFrame);
+            bytes[6] = count;
+            for (int i = 0; i < count; i++) {
+                uint8_t *pad = bytes + INPUTS_HEADER_SIZE + (i * PAD_SIZE);
+
+                Put16(pad, message->as.inputs.pads[i].buttons);
+                pad[2] = (uint8_t)message->as.inputs.pads[i].stickX;
+                pad[3] = (uint8_t)message->as.inputs.pads[i].stickY;
+            }
+
+            return INPUTS_HEADER_SIZE + ((size_t)count * PAD_SIZE);
+        }
+        case NET_MESSAGE_LOBBY: {
+            const uint8_t count = message->as.lobby.playerCount;
+
+            if (count == 0 || count > NET_PLAYER_MAX) {
+                return 0;
+            }
+
             bytes[1] = message->as.lobby.playerIndex;
-            bytes[2] = message->as.lobby.playerCount;
-            return LOBBY_SIZE;
+            bytes[2] = count;
+            bytes[3] = message->as.lobby.inputDelay;
+            {
+                size_t size = LOBBY_HEADER_SIZE;
+
+                for (int i = 0; i < count; i++) {
+                    Put16(bytes + size, message->as.lobby.roundTrips[i]);
+                    size += 2;
+                    size += PutName(bytes + size, message->as.lobby.names[i]);
+                }
+
+                return size;
+            }
+        }
+        case NET_MESSAGE_LEFT:
+            bytes[1] = message->as.left.playerIndex;
+            return LEFT_SIZE;
+        case NET_MESSAGE_PING:
+            Put16(bytes + 1, message->as.ping.roundTrip);
+            Put16(bytes + 3, message->as.ping.variance);
+            return PING_SIZE;
     }
 
     return 0;
@@ -111,8 +228,12 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
 
     message->type = (NetMessageType)bytes[0];
     switch (message->type) {
-        case NET_MESSAGE_HELLO:
-            if (length != HELLO_SIZE) {
+        case NET_MESSAGE_HELLO: {
+            size_t nameSize;
+
+            // The fields that every version's hello starts with, so that a
+            // host can tell another version's, whatever follows
+            if (length < HELLO_SIZE) {
                 return false;
             }
 
@@ -120,7 +241,14 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.hello.version = Get16(bytes + 5);
             message->as.hello.romChecksum = Get32(bytes + 7);
             message->as.hello.buildChecksum = Get32(bytes + 11);
-            return true;
+            message->as.hello.name[0] = '\0';
+            if (message->as.hello.version != NET_PROTOCOL_VERSION) {
+                return true;
+            }
+
+            nameSize = GetName(bytes + HELLO_SIZE, length - HELLO_SIZE, message->as.hello.name);
+            return nameSize != 0 && length == HELLO_SIZE + nameSize;
+        }
         case NET_MESSAGE_START:
             if (length != START_SIZE) {
                 return false;
@@ -192,19 +320,134 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.desync.playerIndex = bytes[5];
             message->as.desync.differences = Get16(bytes + 6);
             return message->as.desync.playerIndex < NET_PLAYER_MAX;
-        case NET_MESSAGE_LOBBY:
-            if (length != LOBBY_SIZE) {
+        case NET_MESSAGE_INPUTS: {
+            uint8_t count;
+
+            if (length < INPUTS_HEADER_SIZE) {
+                return false;
+            }
+
+            count = bytes[6];
+            if (bytes[1] >= NET_PLAYER_MAX ||
+                count == 0 ||
+                count > NET_INPUT_BATCH_MAX ||
+                length != INPUTS_HEADER_SIZE + ((size_t)count * PAD_SIZE)) {
+                return false;
+            }
+
+            message->as.inputs.playerIndex = bytes[1];
+            message->as.inputs.firstFrame = Get32(bytes + 2);
+            message->as.inputs.count = count;
+            for (int i = 0; i < count; i++) {
+                const uint8_t *pad = bytes + INPUTS_HEADER_SIZE + (i * PAD_SIZE);
+
+                message->as.inputs.pads[i].buttons = Get16(pad);
+                message->as.inputs.pads[i].stickX = (int8_t)pad[2];
+                message->as.inputs.pads[i].stickY = (int8_t)pad[3];
+            }
+
+            return true;
+        }
+        case NET_MESSAGE_LOBBY: {
+            uint8_t count;
+
+            if (length < LOBBY_HEADER_SIZE) {
+                return false;
+            }
+
+            count = bytes[2];
+            if (count == 0 ||
+                count > NET_PLAYER_MAX ||
+                bytes[1] >= count ||
+                bytes[3] > NET_INPUT_DELAY_MAX) {
                 return false;
             }
 
             message->as.lobby.playerIndex = bytes[1];
-            message->as.lobby.playerCount = bytes[2];
-            return message->as.lobby.playerCount >= 1 &&
-                message->as.lobby.playerCount <= NET_PLAYER_MAX &&
-                message->as.lobby.playerIndex < message->as.lobby.playerCount;
+            message->as.lobby.playerCount = count;
+            message->as.lobby.inputDelay = bytes[3];
+            {
+                size_t at = LOBBY_HEADER_SIZE;
+
+                for (int i = 0; i < NET_PLAYER_MAX; i++) {
+                    size_t nameSize;
+
+                    message->as.lobby.roundTrips[i] = NET_ROUND_TRIP_UNKNOWN;
+                    message->as.lobby.names[i][0] = '\0';
+                    if (i >= count) {
+                        continue;
+                    }
+
+                    if (length < at + 2) {
+                        return false;
+                    }
+
+                    message->as.lobby.roundTrips[i] = Get16(bytes + at);
+                    at += 2;
+                    nameSize = GetName(bytes + at, length - at, message->as.lobby.names[i]);
+                    if (nameSize == 0) {
+                        return false;
+                    }
+
+                    at += nameSize;
+                }
+
+                return at == length;
+            }
+        }
+        case NET_MESSAGE_LEFT:
+            if (length != LEFT_SIZE) {
+                return false;
+            }
+
+            message->as.left.playerIndex = bytes[1];
+            return message->as.left.playerIndex < NET_PLAYER_MAX;
+        case NET_MESSAGE_PING:
+            if (length != PING_SIZE) {
+                return false;
+            }
+
+            message->as.ping.roundTrip = Get16(bytes + 1);
+            message->as.ping.variance = Get16(bytes + 3);
+            return true;
     }
 
     return false;
+}
+
+// The game's frames a second
+#define FRAMES_PER_SECOND 30
+// The least input delay chosen, and the most, past which the game feels too
+// slow to play anyway
+#define CHOSEN_INPUT_DELAY_MIN 2
+#define CHOSEN_INPUT_DELAY_MAX 10
+
+int ChooseInputDelay(const int *roundTrips, const int *variances, int playerCount) {
+    int slowest = 0;
+    int frames;
+
+    // A controller goes from one player's game to another's through the
+    // hub, half of each one's round trip, with a quarter of each one's
+    // variance for the trips slower than most
+    for (int a = 0; a < playerCount; a++) {
+        for (int b = a + 1; b < playerCount; b++) {
+            const int trip =
+                ((2 * (roundTrips[a] + roundTrips[b])) + variances[a] + variances[b] + 3) / 4;
+
+            if (trip > slowest) {
+                slowest = trip;
+            }
+        }
+    }
+
+    // The frames that the trip takes, rounded up, and one more, as each game
+    // sends its controller once a frame, which may wait up to a frame
+    frames = ((slowest * FRAMES_PER_SECOND) + 999) / 1000 + 1;
+    if (frames < CHOSEN_INPUT_DELAY_MIN) {
+        return CHOSEN_INPUT_DELAY_MIN;
+    }
+
+    return (frames > CHOSEN_INPUT_DELAY_MAX) ? CHOSEN_INPUT_DELAY_MAX : frames;
 }
 
 const char *DescribeNetRefusal(uint8_t reason) {

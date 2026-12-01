@@ -36,16 +36,21 @@ Everyone needs this same build of the port and the same ROM; the game
 turns away anyone whose differ.
 
 @MG64_PACKAGE_ONLINE_STEPS@
-The Multiplayer page remembers the relay server and the host's address
-for next time. Under Advanced, the input delay, which the host chooses,
-trades a little lag on each press for smoother play over long distances.
+Type your name on the Multiplayer page, for the others to see who's who.
+The lobby shows each player's ping. The host's game chooses the input
+delay from the pings as the game starts: a little lag on each press, for
+smooth play. Under Advanced, the host can set it instead. The Multiplayer
+page remembers the relay server and the host's address for next time.
 
 The game plays from the host's save; nobody else's save changes. Each
 player plays with their own controller or keyboard, as players 1 to 4 in
 the order they joined. The settings open over the game, which goes on
 without you meanwhile; Leave game and Quit there end the game for
-everyone, so they ask first. When an online game ends, the game goes back
-to the main menu.
+everyone, so they ask first.
+
+When someone leaves or drops, everyone else comes back to the same room's
+lobby by themselves, and the host starts the next game; whoever dropped
+can join again with the same code. Leave game goes to the main menu.
 
 If the games go out of step, every game stops and says where. That's a
 bug: please send mariogolf64.log, from the folder above, from every

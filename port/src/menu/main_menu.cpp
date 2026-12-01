@@ -39,6 +39,7 @@ constexpr Uint64 COPIED_MS = 2000;
 // The input delays that the page offers, in the game's frames
 constexpr int INPUT_DELAY_SHOWN_MAX = 10;
 constexpr ImVec4 PROBLEM_COLOR(1.0f, 0.55f, 0.45f, 1.0f);
+constexpr ImVec4 NOTICE_COLOR(1.0f, 0.85f, 0.45f, 1.0f);
 
 enum class Page {
     Home,
@@ -163,6 +164,11 @@ bool IsBackPressed() {
             ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false));
 }
 
+// A name takes printable ASCII, which every player's font has
+int FilterNameCharacter(ImGuiInputTextCallbackData *data) {
+    return (data->EventChar >= 0x20 && data->EventChar <= 0x7E) ? 0 : 1;
+}
+
 // A room's code takes letters, which it makes capitals
 int FilterCodeLetter(ImGuiInputTextCallbackData *data) {
     if (data->EventChar < 128 && SDL_isalpha((int)data->EventChar)) {
@@ -225,6 +231,18 @@ void LayOutMultiplayer(float scale) {
         "Host a game and give the others its room code, or join a game by its code."
     );
     ImGui::Spacing();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Your name");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    ImGui::InputTextWithHint(
+        "##name",
+        "Shown to the other players",
+        online.playerName,
+        sizeof(online.playerName),
+        ImGuiInputTextFlags_CallbackCharFilter,
+        FilterNameCharacter
+    );
     ImGui::TextUnformatted("Relay server");
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint(
@@ -267,12 +285,15 @@ void LayOutMultiplayer(float scale) {
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("Advanced")) {
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
-        ImGui::SliderInt("Input delay", &online.inputDelay, 0, INPUT_DELAY_SHOWN_MAX, "%d frames");
+        ImGui::Checkbox("Choose the input delay from the players' pings", &online.isInputDelayAuto);
         ImGui::SetItemTooltip(
             "For a host: the game's frames between a press and what it does, which hides the trip "
-            "between the players. More is smoother over long distances."
+            "between the players, chosen as the game starts. More is smoother over long distances."
         );
+        ImGui::BeginDisabled(online.isInputDelayAuto);
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+        ImGui::SliderInt("Input delay", &online.inputDelay, 0, INPUT_DELAY_SHOWN_MAX, "%d frames");
+        ImGui::EndDisabled();
         ImGui::SeparatorText("Without the relay");
         ImGui::TextWrapped(
             "The host forwards this UDP port on their router to their computer; the others type "
@@ -322,22 +343,50 @@ void LayOutPlayers() {
         return;
     }
 
+    if (!ImGui::BeginTable("players", 2, ImGuiTableFlags_SizingStretchProp)) {
+        return;
+    }
+
     for (int i = 0; i < MAIN_MENU_PLAYER_MAX; i++) {
+        const char *role = "";
+
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
         if (i >= lobby.playerCount) {
             ImGui::TextDisabled("Player %d  -  open", i + 1);
+            continue;
         }
-        else if (i == 0 && lobby.playerIndex == 0) {
-            ImGui::Text("Player 1  -  host, you");
-        }
-        else if (i == 0) {
-            ImGui::Text("Player 1  -  host");
+
+        if (i == 0) {
+            role = (lobby.playerIndex == 0) ? "  -  host, you" : "  -  host";
         }
         else if (i == lobby.playerIndex) {
-            ImGui::Text("Player %d  -  you", i + 1);
+            role = "  -  you";
+        }
+
+        if (lobby.names[i][0] != '\0') {
+            ImGui::Text("%d. %s%s", i + 1, lobby.names[i], role);
         }
         else {
-            ImGui::Text("Player %d", i + 1);
+            ImGui::Text("Player %d%s", i + 1, role);
         }
+
+        ImGui::TableNextColumn();
+        if (lobby.roundTrips[i] >= 0) {
+            ImGui::TextDisabled("%d ms", lobby.roundTrips[i]);
+        }
+        else {
+            ImGui::TextDisabled("...");
+        }
+    }
+
+    ImGui::EndTable();
+    if (lobby.inputDelay >= 0) {
+        ImGui::TextDisabled(
+            "Input delay: %d frames%s",
+            lobby.inputDelay,
+            (lobby.isHost && lobby.isInputDelayAuto) ? ", from the pings" : ""
+        );
     }
 }
 
@@ -345,7 +394,18 @@ void LayOutLobby(float scale) {
     const MainMenuLobby &lobby = f_MainMenu.lobby;
     const char *leave = lobby.isHost ? "Cancel" : "Leave";
 
-    if (lobby.isHost && lobby.isRelayed) {
+    // Back after a session, why it ended
+    if (lobby.notice[0] != '\0') {
+        ImGui::PushStyleColor(ImGuiCol_Text, NOTICE_COLOR);
+        ImGui::TextWrapped("%s", lobby.notice);
+        ImGui::PopStyleColor();
+    }
+
+    if (lobby.isReturning) {
+        ImGui::SeparatorText("Coming back");
+        ImGui::TextWrapped("Coming back to room %s on %s...", lobby.roomCode, lobby.where);
+    }
+    else if (lobby.isHost && lobby.isRelayed) {
         ImGui::SeparatorText("Hosting");
         if (!lobby.isOpen) {
             ImGui::TextWrapped("Opening a room on %s...", lobby.where);
@@ -380,7 +440,10 @@ void LayOutLobby(float scale) {
     }
     else {
         ImGui::SeparatorText("Joining");
-        if (lobby.isRelayed && !lobby.isOpen) {
+        if (lobby.isWaitingForHost) {
+            ImGui::TextWrapped("In room %s. Waiting for its host to come back...", lobby.roomCode);
+        }
+        else if (lobby.isRelayed && !lobby.isOpen) {
             ImGui::TextWrapped("Joining room %s on %s...", lobby.roomCode, lobby.where);
         }
         else if (lobby.isRelayed) {
@@ -578,6 +641,10 @@ void ShowMainMenuLobby(const MainMenuLobby *lobby) {
     // Once the host can start, the cursor goes to the start
     else if (canStart && !couldStart) {
         f_MainMenu.focusLabel = "Start the game";
+    }
+    // Coming back, the game may turn out to host
+    else if (lobby->isHost != f_MainMenu.lobby.isHost) {
+        f_MainMenu.focusLabel = lobby->isHost ? "Cancel" : "Leave";
     }
 
     f_MainMenu.lobby = *lobby;

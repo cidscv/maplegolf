@@ -103,6 +103,9 @@ sudo install -m 755 mariogolf64-relay-linux-x86_64 /usr/local/bin/mariogolf64-re
 sudo systemctl restart mariogolf64-relay
 ```
 
-Games in progress end when the relay restarts. A change to the relay's
+Rooms are held for a minute after their host's game goes, so that the
+players come back to them; a room nobody hosts for a minute closes. Games
+in progress, and held rooms, end when the relay restarts. A change to the relay's
 messages changes `RELAY_PROTOCOL_VERSION`, and the relay then refuses games
-of other versions, saying so.
+of other versions, saying so: update the relay when you release a game
+that needs it, as players update the game.

@@ -71,6 +71,20 @@ mg64_add_fuzz_target(rom_image_fuzz
     LIBRARIES mg64_platform_headers SDL3::SDL3
 )
 
+# Online play's messages, which come from other players' games
+mg64_add_fuzz_target(net_message_fuzz
+    SOURCES net_message_fuzz.c "${PROJECT_SOURCE_DIR}/port/src/net/net_protocol.c"
+    LIBRARIES SDL3::SDL3
+)
+target_include_directories(net_message_fuzz PRIVATE "${PROJECT_SOURCE_DIR}/port/src/net")
+
+# The relay server's messages, which come from anywhere on the internet
+mg64_add_fuzz_target(relay_message_fuzz
+    SOURCES relay_message_fuzz.c "${PROJECT_SOURCE_DIR}/port/src/net/relay_protocol.c"
+    LIBRARIES SDL3::SDL3
+)
+target_include_directories(relay_message_fuzz PRIVATE "${PROJECT_SOURCE_DIR}/port/src/net")
+
 mg64_add_port_test(os_threads_test
     SOURCES os_threads_test.c
     LIBRARIES mg64_ultra SDL3::SDL3

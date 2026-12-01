@@ -31,6 +31,8 @@ typedef enum NetLinkEventType {
     NET_LINK_REFUSED, // The relay refused to make or join a room
     // The relay is gone, not by closing the room, after each link's CLOSED
     NET_LINK_RELAY_LOST,
+    // For a guest through a relay: it's in the room, which waits for a host
+    NET_LINK_HOST_AWAY,
 } NetLinkEventType;
 
 typedef struct NetLinkEvent {
@@ -61,11 +63,46 @@ bool OpenRelayRoom(const char *relayName, uint16_t relayPort);
 // link 0 is the host once CONNECTED
 bool JoinRelayRoom(const char *relayName, uint16_t relayPort, const char *code);
 
+// For a game that was in a relay's room: connects to the relay and comes
+// back to the room by its token, as its host, with ROOM_OPENED, if the
+// host's place is its to take, or else as a guest, with link 0's CONNECTED,
+// maybe after HOST_AWAY
+bool ReturnToRelayRoom(const char *relayName, uint16_t relayPort, const char *code, uint64_t token);
+
+// The token that brings this game back to the relay's room, once in it,
+// or 0
+uint64_t GetRelayRoomToken(void);
+
+// Whether this game is coming back to the relay's room, which keeps the
+// host's place for it when it leaves; until the links stop
+void SetNetLinksReturning(bool isReturning);
+
 // Waits up to a time for the next event, and gives false if none came
 bool PollNetLinks(int timeoutMs, NetLinkEvent *event);
 
+// How a message goes: reliably, resent until it arrives, and in order with
+// the others so sent; or at once, perhaps not at all, as for a message that
+// the next one repeats
+typedef enum NetLinkDelivery {
+    NET_LINK_RELIABLE,
+    NET_LINK_UNRELIABLE,
+} NetLinkDelivery;
+
 // Sends a message over a link that is up
-void SendOverNetLink(int link, const uint8_t *bytes, size_t size);
+void SendOverNetLink(int link, const uint8_t *bytes, size_t size, NetLinkDelivery delivery);
+
+// For a guest: sends a message to the host, and through a relay, to every
+// other guest at once, as from the guest's link to each
+void SendToEveryNetLink(const uint8_t *bytes, size_t size, NetLinkDelivery delivery);
+
+// Whether a guest's message to every link reaches every other game itself,
+// through a relay, so that the host needn't pass it on
+bool DoNetLinksReachEveryone(void);
+
+// The round trip, in milliseconds, and its variance, to the hub that the
+// link's messages go through: the relay, through one; or, straight, the
+// other end of the link. False while there's no such connection.
+bool GetNetLinkRoundTrip(int link, int *roundTripMs, int *varianceMs);
 
 // Closes a link once what was sent over it has gone
 void CloseNetLink(int link);

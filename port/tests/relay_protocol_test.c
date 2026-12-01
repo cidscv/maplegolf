@@ -24,7 +24,8 @@ static RelayMessage RoundTrip(const RelayMessage *message, size_t expectedSize) 
 
 // A join's fields, in little-endian order, and its code's letters
 static void TestJoinBytes(void) {
-    static const uint8_t expected[] = {RELAY_MESSAGE_JOIN, 'M', 'G', 'R', 'L', RELAY_PROTOCOL_VERSION, 'B', 'C', 'D', 'F', 'G'};
+    static const uint8_t expected[] =
+        {RELAY_MESSAGE_JOIN, 'M', 'G', 'R', 'L', RELAY_PROTOCOL_VERSION, 'B', 'C', 'D', 'F', 'G'};
     RelayMessage message = {.type = RELAY_MESSAGE_JOIN};
     RelayMessage decoded;
     uint8_t bytes[RELAY_MESSAGE_SIZE_MAX];
@@ -51,14 +52,65 @@ static void TestCreateAndCreated(void) {
     EXPECT(decoded.as.create.version == RELAY_PROTOCOL_VERSION);
 
     strcpy(created.as.created.code, "ZXWVT");
-    decoded = RoundTrip(&created, 6);
+    created.as.created.token = 0x0123456789ABCDEFull;
+    decoded = RoundTrip(&created, 14);
     EXPECT(strcmp(decoded.as.created.code, "ZXWVT") == 0);
+    EXPECT(decoded.as.created.token == 0x0123456789ABCDEFull);
+}
+
+// A game comes back to its room by code and token, in little-endian order
+static void TestReturn(void) {
+    static const uint8_t expected[] = {
+        RELAY_MESSAGE_RETURN,
+        'M',
+        'G',
+        'R',
+        'L',
+        RELAY_PROTOCOL_VERSION,
+        'B',
+        'C',
+        'D',
+        'F',
+        'G',
+        0xEF,
+        0xCD,
+        0xAB,
+        0x89,
+        0x67,
+        0x45,
+        0x23,
+        0x01
+    };
+    RelayMessage message = {.type = RELAY_MESSAGE_RETURN};
+    RelayMessage decoded;
+    uint8_t bytes[RELAY_MESSAGE_SIZE_MAX];
+
+    message.as.returning.magic = RELAY_MAGIC;
+    message.as.returning.version = RELAY_PROTOCOL_VERSION;
+    strcpy(message.as.returning.code, "BCDFG");
+    message.as.returning.token = 0x0123456789ABCDEFull;
+    EXPECT(EncodeRelayMessage(&message, bytes) == sizeof(expected));
+    EXPECT(memcmp(bytes, expected, sizeof(expected)) == 0);
+    decoded = RoundTrip(&message, sizeof(expected));
+    EXPECT(decoded.as.returning.magic == RELAY_MAGIC);
+    EXPECT(strcmp(decoded.as.returning.code, "BCDFG") == 0);
+    EXPECT(decoded.as.returning.token == 0x0123456789ABCDEFull);
+
+    // Its code must be a room's
+    bytes[10] = 'A';
+    EXPECT(!DecodeRelayMessage(bytes, sizeof(expected), &decoded));
+    strcpy(message.as.returning.code, "BCDFA");
+    EXPECT(EncodeRelayMessage(&message, bytes) == 0);
 }
 
 static void TestSmallMessages(void) {
     RelayMessage message = {.type = RELAY_MESSAGE_JOINED};
     RelayMessage decoded;
 
+    message.as.joined.token = 42;
+    decoded = RoundTrip(&message, 9);
+    EXPECT(decoded.as.joined.token == 42);
+    message.type = RELAY_MESSAGE_WAITING;
     (void)RoundTrip(&message, 1);
     message.type = RELAY_MESSAGE_REFUSED;
     message.as.refused.reason = RELAY_REFUSAL_ROOM_FULL;
@@ -128,8 +180,10 @@ static void TestCodes(void) {
 static void TestRefusesOthers(void) {
     static const uint8_t unknown[] = {99, 0};
     static const uint8_t shortJoin[] = {RELAY_MESSAGE_JOIN, 'M', 'G', 'R', 'L', 1, 'B', 'C'};
-    static const uint8_t badCode[] = {RELAY_MESSAGE_JOIN, 'M', 'G', 'R', 'L', 1, 'B', 'C', 'D', 'F', 'A'};
-    static const uint8_t longJoined[] = {RELAY_MESSAGE_JOINED, 0};
+    static const uint8_t badCode[] =
+        {RELAY_MESSAGE_JOIN, 'M', 'G', 'R', 'L', 1, 'B', 'C', 'D', 'F', 'A'};
+    static const uint8_t longJoined[] = {RELAY_MESSAGE_JOINED, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    static const uint8_t longWaiting[] = {RELAY_MESSAGE_WAITING, 0};
     static const uint8_t emptyData[] = {RELAY_MESSAGE_DATA};
     RelayMessage message;
 
@@ -137,6 +191,7 @@ static void TestRefusesOthers(void) {
     EXPECT(!DecodeRelayMessage(shortJoin, sizeof(shortJoin), &message));
     EXPECT(!DecodeRelayMessage(badCode, sizeof(badCode), &message));
     EXPECT(!DecodeRelayMessage(longJoined, sizeof(longJoined), &message));
+    EXPECT(!DecodeRelayMessage(longWaiting, sizeof(longWaiting), &message));
     EXPECT(!DecodeRelayMessage(emptyData, sizeof(emptyData), &message));
     EXPECT(!DecodeRelayMessage(unknown, 0, &message));
 }
@@ -144,6 +199,7 @@ static void TestRefusesOthers(void) {
 int main(void) {
     TestJoinBytes();
     TestCreateAndCreated();
+    TestReturn();
     TestSmallMessages();
     TestData();
     TestCodes();

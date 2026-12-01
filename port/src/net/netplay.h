@@ -21,6 +21,8 @@
 
 #define NETPLAY_DEFAULT_PORT 27064
 #define NETPLAY_DEFAULT_INPUT_DELAY 3
+// For a host's options: choose the input delay from the round trips
+#define NETPLAY_INPUT_DELAY_AUTO (-1)
 
 typedef struct NetplayOptions {
     const char *joinAddress; // The host's name or address to join, or NULL to host
@@ -29,11 +31,20 @@ typedef struct NetplayOptions {
     // or NULL to connect straight to the host
     const char *relayAddress;
     const char *roomCode; // Through a relay, the room to join, or NULL to host
+    // With roomCode, for a game that was in the room: its token, to come
+    // back as the host or a guest, as the relay says, ready to host either
+    // way; or 0 to join
+    uint64_t roomToken;
+    // The name that the local player goes by, which the others see; empty
+    // or NULL for none
+    const char *playerName;
     // For a host: the players, itself included, that start the session once
     // they've joined; or, when the host chooses when to start, the most
     int playerCount;
     bool isStartChosen; // For a host: whether its wait chooses when to start
-    int inputDelay; // For a host: in the game's frames
+    // For a host: in the game's frames, or NETPLAY_INPUT_DELAY_AUTO to
+    // choose it from the players' round trips as the session starts
+    int inputDelay;
     // Which every player's must match, or the games would differ
     uint32_t romChecksum;
     uint32_t buildChecksum;
@@ -54,6 +65,15 @@ typedef struct NetplayLobby {
     char roomCode[RELAY_CODE_LENGTH + 1]; // For a host through a relay, once open
     int playerCount; // Players gathered, the host included; 0 while unknown
     int playerIndex; // The local player's place among them, the host's 0
+    // Each player's round trip to the hub, the relay or the host, in
+    // milliseconds, or -1 while unknown
+    int roundTrips[NET_PLAYER_MAX];
+    int inputDelay; // That the session would start with now, or -1 unknown
+    char names[NET_PLAYER_MAX][NET_NAME_SIZE]; // Each player's, or empty
+    // Coming back to a room, before the relay says as what
+    bool isReturning;
+    // For a guest through a relay: in the room, waiting for its host
+    bool isWaitingForHost;
 } NetplayLobby;
 
 typedef enum NetplayWaitAnswer {
@@ -91,8 +111,19 @@ bool StartNetplay(const NetplayOptions *options, NetplayWait wait);
 void StopNetplay(void);
 
 bool IsNetplayActive(void);
+
+// Through a relay, the room's code and this game's token, to come back to
+// it when the game restarts; false if there's no room
+bool GetNetplayRoom(char code[RELAY_CODE_LENGTH + 1], uint64_t *token);
+
+// Whether this game is coming back to the relay's room when it stops, so
+// that the relay keeps the host's place for it
+void SetNetplayReturning(bool isReturning);
 int GetNetplayPlayerIndex(void);
 int GetNetplayPlayerCount(void);
+
+// The name that a player of the session goes by, or "" for none
+const char *GetNetplayPlayerName(int playerIndex);
 
 // Before each retrace: sends the local player's controllers up to the input
 // delay past nextFrame, the game's next, taking each with take, hears from

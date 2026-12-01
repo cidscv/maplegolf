@@ -29,11 +29,68 @@ static void TestHello(void) {
     message.as.hello.version = NET_PROTOCOL_VERSION;
     message.as.hello.romChecksum = 0xDEADBEEF;
     message.as.hello.buildChecksum = 0x01234567;
-    decoded = RoundTrip(&message, 15);
+    decoded = RoundTrip(&message, 16);
     EXPECT(decoded.as.hello.magic == NET_MAGIC);
     EXPECT(decoded.as.hello.version == NET_PROTOCOL_VERSION);
     EXPECT(decoded.as.hello.romChecksum == 0xDEADBEEF);
     EXPECT(decoded.as.hello.buildChecksum == 0x01234567);
+    EXPECT(decoded.as.hello.name[0] == '\0');
+
+    strcpy(message.as.hello.name, "Sixteen letters!");
+    decoded = RoundTrip(&message, 16 + 16);
+    EXPECT(strcmp(decoded.as.hello.name, "Sixteen letters!") == 0);
+}
+
+// Another version's hello reads as far as its version, whatever follows, so
+// that the host can say why it refuses it
+static void TestOtherVersionsHello(void) {
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    NetMessage message = {.type = NET_MESSAGE_HELLO};
+    NetMessage decoded;
+    size_t length;
+
+    message.as.hello.magic = NET_MAGIC;
+    message.as.hello.version = NET_PROTOCOL_VERSION - 1;
+    length = EncodeNetMessage(&message, bytes);
+    // The hello of version 3, before names
+    EXPECT(DecodeNetMessage(bytes, 15, &decoded));
+    EXPECT(decoded.as.hello.version == NET_PROTOCOL_VERSION - 1);
+    EXPECT(DecodeNetMessage(bytes, length, &decoded));
+    EXPECT(!DecodeNetMessage(bytes, 14, &decoded));
+}
+
+// A name is printable ASCII, up to its most, with its length right
+static void TestNames(void) {
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    NetMessage message = {.type = NET_MESSAGE_HELLO};
+    NetMessage decoded;
+    char clean[NET_NAME_SIZE];
+    size_t length;
+
+    message.as.hello.magic = NET_MAGIC;
+    message.as.hello.version = NET_PROTOCOL_VERSION;
+    strcpy(message.as.hello.name, "Ann");
+    length = EncodeNetMessage(&message, bytes);
+    EXPECT(length == 19);
+    bytes[17] = 0x07;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+    bytes[17] = 0xC3;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+    bytes[17] = 'n';
+    EXPECT(DecodeNetMessage(bytes, length, &decoded));
+    // The length must match what follows
+    EXPECT(!DecodeNetMessage(bytes, length - 1, &decoded));
+    bytes[15] = NET_NAME_MAX + 1;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+
+    CleanNetName("  Ann  ", clean);
+    EXPECT(strcmp(clean, "Ann") == 0);
+    CleanNetName("Zo\xC3\xAB\tX", clean);
+    EXPECT(strcmp(clean, "Zo??X") == 0);
+    CleanNetName("A name much longer than sixteen", clean);
+    EXPECT(strcmp(clean, "A name much long") == 0);
+    CleanNetName("", clean);
+    EXPECT(clean[0] == '\0');
 }
 
 // An input's fields, in little-endian order, with the stick signed
@@ -159,6 +216,46 @@ static void TestDesync(void) {
     EXPECT(decoded.as.desync.differences == 0x0103);
 }
 
+static void TestInputs(void) {
+    NetMessage message = {.type = NET_MESSAGE_INPUTS};
+    NetMessage decoded;
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    size_t length;
+    int i;
+
+    message.as.inputs.playerIndex = 2;
+    message.as.inputs.firstFrame = 70000;
+    message.as.inputs.count = NET_INPUT_BATCH_MAX;
+    for (i = 0; i < NET_INPUT_BATCH_MAX; i++) {
+        message.as.inputs.pads[i].buttons = (uint16_t)(0x8000 | i);
+        message.as.inputs.pads[i].stickX = (int8_t)(-80 + i);
+        message.as.inputs.pads[i].stickY = (int8_t)(80 - i);
+    }
+
+    decoded = RoundTrip(&message, 7 + (4 * NET_INPUT_BATCH_MAX));
+    EXPECT(decoded.as.inputs.playerIndex == 2);
+    EXPECT(decoded.as.inputs.firstFrame == 70000);
+    EXPECT(decoded.as.inputs.count == NET_INPUT_BATCH_MAX);
+    for (i = 0; i < NET_INPUT_BATCH_MAX; i++) {
+        EXPECT(decoded.as.inputs.pads[i].buttons == (uint16_t)(0x8000 | i));
+        EXPECT(decoded.as.inputs.pads[i].stickX == -80 + i);
+        EXPECT(decoded.as.inputs.pads[i].stickY == 80 - i);
+    }
+
+    // The count must be 1 to the most, and match the pads that follow
+    length = EncodeNetMessage(&message, bytes);
+    bytes[6] = NET_INPUT_BATCH_MAX - 1;
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+    bytes[6] = 0;
+    EXPECT(!DecodeNetMessage(bytes, 7, &decoded));
+    message.as.inputs.count = NET_INPUT_BATCH_MAX + 1;
+    EXPECT(EncodeNetMessage(&message, bytes) == 0);
+    message.as.inputs.count = 1;
+    message.as.inputs.playerIndex = NET_PLAYER_MAX;
+    length = EncodeNetMessage(&message, bytes);
+    EXPECT(!DecodeNetMessage(bytes, length, &decoded));
+}
+
 static void TestLobby(void) {
     NetMessage message = {.type = NET_MESSAGE_LOBBY};
     NetMessage decoded;
@@ -166,18 +263,86 @@ static void TestLobby(void) {
 
     message.as.lobby.playerIndex = 2;
     message.as.lobby.playerCount = 3;
-    decoded = RoundTrip(&message, 3);
+    message.as.lobby.inputDelay = 5;
+    message.as.lobby.roundTrips[0] = 0;
+    message.as.lobby.roundTrips[1] = 140;
+    message.as.lobby.roundTrips[2] = NET_ROUND_TRIP_UNKNOWN;
+    strcpy(message.as.lobby.names[1], "Bo");
+    decoded = RoundTrip(&message, 4 + (3 * 3) + 2);
     EXPECT(decoded.as.lobby.playerIndex == 2);
     EXPECT(decoded.as.lobby.playerCount == 3);
+    EXPECT(decoded.as.lobby.inputDelay == 5);
+    EXPECT(decoded.as.lobby.roundTrips[0] == 0);
+    EXPECT(decoded.as.lobby.roundTrips[1] == 140);
+    EXPECT(decoded.as.lobby.roundTrips[2] == NET_ROUND_TRIP_UNKNOWN);
+    // The players that aren't there are unknown
+    EXPECT(decoded.as.lobby.roundTrips[3] == NET_ROUND_TRIP_UNKNOWN);
+    EXPECT(decoded.as.lobby.names[0][0] == '\0');
+    EXPECT(strcmp(decoded.as.lobby.names[1], "Bo") == 0);
+    EXPECT(decoded.as.lobby.names[2][0] == '\0' && decoded.as.lobby.names[3][0] == '\0');
 
-    // The receiver's place must be among the players
+    // The receiver's place must be among the players, and the delay within
+    // its limit
     message.as.lobby.playerIndex = 3;
-    EXPECT(EncodeNetMessage(&message, bytes) == 3);
-    EXPECT(!DecodeNetMessage(bytes, 3, &decoded));
+    EXPECT(EncodeNetMessage(&message, bytes) == 15);
+    EXPECT(!DecodeNetMessage(bytes, 15, &decoded));
     message.as.lobby.playerIndex = 0;
+    message.as.lobby.inputDelay = NET_INPUT_DELAY_MAX + 1;
+    EXPECT(EncodeNetMessage(&message, bytes) == 15);
+    EXPECT(!DecodeNetMessage(bytes, 15, &decoded));
+    message.as.lobby.inputDelay = 3;
     message.as.lobby.playerCount = NET_PLAYER_MAX + 1;
-    EXPECT(EncodeNetMessage(&message, bytes) == 3);
-    EXPECT(!DecodeNetMessage(bytes, 3, &decoded));
+    EXPECT(EncodeNetMessage(&message, bytes) == 0);
+}
+
+static void TestLeft(void) {
+    NetMessage message = {.type = NET_MESSAGE_LEFT};
+    NetMessage decoded;
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+
+    message.as.left.playerIndex = 3;
+    decoded = RoundTrip(&message, 2);
+    EXPECT(decoded.as.left.playerIndex == 3);
+    message.as.left.playerIndex = NET_PLAYER_MAX;
+    EXPECT(EncodeNetMessage(&message, bytes) == 2);
+    EXPECT(!DecodeNetMessage(bytes, 2, &decoded));
+}
+
+static void TestPing(void) {
+    NetMessage message = {.type = NET_MESSAGE_PING};
+    NetMessage decoded;
+
+    message.as.ping.roundTrip = 65000;
+    message.as.ping.variance = 12;
+    decoded = RoundTrip(&message, 5);
+    EXPECT(decoded.as.ping.roundTrip == 65000);
+    EXPECT(decoded.as.ping.variance == 12);
+}
+
+// The input delay covers the slowest trip between two players, through the
+// hub, and a frame to send in, within its limits
+static void TestChoosesInputDelay(void) {
+    static const int none[NET_PLAYER_MAX] = {0, 0, 0, 0};
+    static const int straight[2] = {0, 60};
+    static const int relayed[3] = {70, 70, 70};
+    static const int far[3] = {20, 120, 130};
+    static const int jitter[3] = {5, 20, 20};
+    static const int awful[2] = {900, 900};
+
+    // On one machine, the least
+    EXPECT(ChooseInputDelay(none, none, 4) == 2);
+    // Straight, host to guest is half the guest's round trip: 30 ms is a
+    // frame, and a frame more
+    EXPECT(ChooseInputDelay(straight, none, 2) == 2);
+    // Through a relay, guest to guest is 70 ms, 3 frames, and one more
+    EXPECT(ChooseInputDelay(relayed, none, 3) == 4);
+    // The two far players' trip with some of their variance: 135 ms, 5
+    // frames, and one
+    EXPECT(ChooseInputDelay(far, jitter, 3) == 6);
+    // Too slow to play well, the most
+    EXPECT(ChooseInputDelay(awful, none, 2) == 10);
+    // One player has nobody to trade with
+    EXPECT(ChooseInputDelay(awful, none, 1) == 2);
 }
 
 static void TestRefusesOthers(void) {
@@ -194,13 +359,19 @@ static void TestRefusesOthers(void) {
 
 int main(void) {
     TestHello();
+    TestOtherVersionsHello();
+    TestNames();
     TestInputBytes();
     TestStart();
     TestRefusesBadStart();
     TestSave();
     TestState();
     TestDesync();
+    TestInputs();
     TestLobby();
+    TestPing();
+    TestLeft();
+    TestChoosesInputDelay();
     TestRefusesOthers();
     return ReportTestResults("net_protocol_test");
 }

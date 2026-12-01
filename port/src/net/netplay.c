@@ -7,6 +7,11 @@
 // The frames of controllers kept, from the game's next onwards: more than any
 // player can be ahead, which is twice the input delay at most
 #define RING_FRAMES 256
+// How often, while waiting, guests tell the host their round trips, and the
+// host tells the guests who's there
+#define LOBBY_UPDATE_MS 500
+// How long a host waits, once it would start, for round trips still unknown
+#define ROUND_TRIP_WAIT_MS 2000
 // How long a join waits for the host to answer, and a host for the relay
 #define CONNECT_TIMEOUT_MS 10000
 // The checks of the games' states that the host keeps open at once, and
@@ -24,6 +29,10 @@ static bool f_IsActive;
 static bool f_IsHost;
 static int f_PlayerIndex;
 static int f_PlayerCount;
+static char f_Names[NET_PLAYER_MAX][NET_NAME_SIZE];
+static char f_LocalName[NET_NAME_SIZE];
+// Through a relay, the room's code, once known
+static char f_RoomCode[RELAY_CODE_LENGTH + 1];
 static int f_InputDelay;
 static bool f_HasLinks;
 // A guest's link to the host, or for the host, each guest's, by player; -1
@@ -82,6 +91,12 @@ static void StorePad(long frame, int playerIndex, const NetPad *pad) {
     RingFrame *slot = &f_Ring[frame % RING_FRAMES];
 
     SDL_LockMutex(f_Lock);
+    // A frame long gone, repeated late, mustn't take a newer frame's slot
+    if (slot->frame > frame) {
+        SDL_UnlockMutex(f_Lock);
+        return;
+    }
+
     if (slot->frame != frame) {
         slot->frame = frame;
         slot->received = 0;
@@ -132,13 +147,28 @@ bool GetNetplayPad(long frame, int playerIndex, NetPad *pad) {
 
 // --- Messages ---
 
-static void Send(int link, const NetMessage *message) {
+static void SendAs(int link, const NetMessage *message, NetLinkDelivery delivery) {
     // Big enough for a save; only the platform's thread sends
     static uint8_t bytes[NET_SAVE_MESSAGE_SIZE_MAX];
     const size_t length = EncodeNetMessage(message, bytes);
 
     if (length != 0 && link >= 0) {
-        SendOverNetLink(link, bytes, length);
+        SendOverNetLink(link, bytes, length, delivery);
+    }
+}
+
+static void Send(int link, const NetMessage *message) {
+    SendAs(link, message, NET_LINK_RELIABLE);
+}
+
+// For a guest: sends a message to the host, and through a relay, to every
+// other guest
+static void SendToEveryone(const NetMessage *message, NetLinkDelivery delivery) {
+    uint8_t bytes[NET_MESSAGE_SIZE_MAX];
+    const size_t length = EncodeNetMessage(message, bytes);
+
+    if (length != 0) {
+        SendToEveryNetLink(bytes, length, delivery);
     }
 }
 
@@ -174,13 +204,24 @@ static void ClearLinks(void) {
 }
 
 // The host passes a player's message on to every guest but theirs
-static void ForwardToGuests(const NetMessage *message, int fromPlayer) {
+static void ForwardToGuests(const NetMessage *message, int fromPlayer, NetLinkDelivery delivery) {
     int i;
 
     for (i = 1; i < f_PlayerCount; i++) {
         if (i != fromPlayer && f_Links[i] >= 0) {
-            Send(f_Links[i], message);
+            SendAs(f_Links[i], message, delivery);
         }
+    }
+}
+
+// Sends a message from the local player to the others: through the host,
+// or through a relay at once
+static void SendFromLocal(const NetMessage *message, NetLinkDelivery delivery) {
+    if (f_IsHost) {
+        ForwardToGuests(message, f_PlayerIndex, delivery);
+    }
+    else if (f_Links[0] >= 0) {
+        SendToEveryone(message, delivery);
     }
 }
 
@@ -190,26 +231,53 @@ static void SendLocalInput(long frame, const NetPad *pad) {
     message.as.input.playerIndex = (uint8_t)f_PlayerIndex;
     message.as.input.frame = (uint32_t)frame;
     message.as.input.pad = *pad;
-    if (f_IsHost) {
-        ForwardToGuests(&message, f_PlayerIndex);
-    }
-    else {
-        Send(f_Links[0], &message);
-    }
+    SendFromLocal(&message, NET_LINK_RELIABLE);
 }
 
+// Sends the local player's controllers for the last few frames, up to the
+// last sent, at once but perhaps lost: should a frame's reliable message be
+// lost, the next of these brings it, without waiting for it to be resent
+static void SendRecentLocalInputs(void) {
+    NetMessage message = {.type = NET_MESSAGE_INPUTS};
+    const long last = f_NextLocalFrame - 1;
+    long first = SDL_max(last - (NET_INPUT_BATCH_MAX - 1), (long)f_InputDelay);
+
+    if (last < first) {
+        return;
+    }
+
+    message.as.inputs.playerIndex = (uint8_t)f_PlayerIndex;
+    message.as.inputs.firstFrame = (uint32_t)first;
+    message.as.inputs.count = (uint8_t)(last - first + 1);
+    for (long frame = first; frame <= last; frame++) {
+        (void)GetNetplayPad(frame, f_PlayerIndex, &message.as.inputs.pads[frame - first]);
+    }
+
+    SendFromLocal(&message, NET_LINK_UNRELIABLE);
+}
+
+// Notes that a player has left; the host tells the guests, who can't hear
+// of it otherwise, and stop as it does
 static void NotePlayerLeft(int playerIndex) {
     if (playerIndex >= 0 && !f_HasLeft[playerIndex]) {
         SDL_Log("Online: player %d left", playerIndex + 1);
         f_HasLeft[playerIndex] = true;
         f_Links[playerIndex] = -1;
+        if (f_IsHost) {
+            NetMessage message = {.type = NET_MESSAGE_LEFT};
+
+            message.as.left.playerIndex = (uint8_t)playerIndex;
+            ForwardToGuests(&message, playerIndex, NET_LINK_RELIABLE);
+            FlushNetLinks();
+        }
     }
 }
 
 static void HandleInput(const NetMessage *message, int fromPlayer) {
     const int playerIndex = message->as.input.playerIndex;
 
-    // A guest may speak only for itself, and the host for anyone
+    // A guest may speak only for itself; the host, which through a relay
+    // carries the other guests' too, for anyone
     if (playerIndex >= f_PlayerCount ||
         playerIndex == f_PlayerIndex ||
         (f_IsHost && playerIndex != fromPlayer)) {
@@ -217,8 +285,26 @@ static void HandleInput(const NetMessage *message, int fromPlayer) {
     }
 
     StorePad((long)message->as.input.frame, playerIndex, &message->as.input.pad);
-    if (f_IsHost) {
-        ForwardToGuests(message, fromPlayer);
+    if (f_IsHost && !DoNetLinksReachEveryone()) {
+        ForwardToGuests(message, fromPlayer, NET_LINK_RELIABLE);
+    }
+}
+
+static void HandleInputs(const NetMessage *message, int fromPlayer) {
+    const int playerIndex = message->as.inputs.playerIndex;
+
+    if (playerIndex >= f_PlayerCount ||
+        playerIndex == f_PlayerIndex ||
+        (f_IsHost && playerIndex != fromPlayer)) {
+        return;
+    }
+
+    for (int i = 0; i < message->as.inputs.count; i++) {
+        StorePad((long)message->as.inputs.firstFrame + i, playerIndex, &message->as.inputs.pads[i]);
+    }
+
+    if (f_IsHost && !DoNetLinksReachEveryone()) {
+        ForwardToGuests(message, fromPlayer, NET_LINK_UNRELIABLE);
     }
 }
 
@@ -255,7 +341,7 @@ static void CompareStates(const StateCheck *check) {
             message.as.desync.frame = (uint32_t)check->frame;
             message.as.desync.playerIndex = (uint8_t)playerIndex;
             message.as.desync.differences = differences;
-            ForwardToGuests(&message, 0);
+            ForwardToGuests(&message, 0, NET_LINK_RELIABLE);
             NoteDesync(check->frame, playerIndex, differences);
             return;
         }
@@ -375,6 +461,9 @@ static void HandleSessionEvent(const NetLinkEvent *event) {
             if (message.type == NET_MESSAGE_INPUT) {
                 HandleInput(&message, fromPlayer);
             }
+            else if (message.type == NET_MESSAGE_INPUTS) {
+                HandleInputs(&message, fromPlayer);
+            }
             else if (message.type == NET_MESSAGE_STATE &&
                 f_IsHost &&
                 message.as.state.playerIndex == fromPlayer &&
@@ -385,6 +474,12 @@ static void HandleSessionEvent(const NetLinkEvent *event) {
                     message.as.state.hashes,
                     message.as.state.count
                 );
+            }
+            else if (message.type == NET_MESSAGE_LEFT &&
+                !f_IsHost &&
+                fromPlayer == 0 &&
+                message.as.left.playerIndex != f_PlayerIndex) {
+                NotePlayerLeft(message.as.left.playerIndex);
             }
             else if (message.type == NET_MESSAGE_DESYNC && !f_IsHost) {
                 NoteDesync(
@@ -416,6 +511,7 @@ static void HandleSessionEvent(const NetLinkEvent *event) {
             break;
         case NET_LINK_ROOM_OPENED:
         case NET_LINK_REFUSED:
+        case NET_LINK_HOST_AWAY:
             break;
     }
 }
@@ -473,14 +569,56 @@ SDL_PRINTF_VARARG_FUNC(1) static void Fail(SDL_PRINTF_FORMAT_STRING const char *
     SDL_Log("Online: %s", f_Problem);
 }
 
-// Tells each guest who's waiting, and their place
-static void SendLobby(int playerCount) {
-    for (int i = 1; i < playerCount; i++) {
-        NetMessage lobby = {.type = NET_MESSAGE_LOBBY};
+// The round trips' variances that the host has heard while waiting, by
+// player, as the lobby's round trips are
+static int f_LobbyVariances[NET_PLAYER_MAX];
 
-        lobby.as.lobby.playerIndex = (uint8_t)i;
-        lobby.as.lobby.playerCount = (uint8_t)playerCount;
-        Send(f_Links[i], &lobby);
+// The input delay that the session would start with now, or -1 while a
+// round trip that it needs is unknown
+static int ChooseLobbyInputDelay(const NetplayOptions *options, const NetplayLobby *lobby) {
+    if (options->inputDelay != NETPLAY_INPUT_DELAY_AUTO) {
+        return options->inputDelay;
+    }
+
+    for (int i = 0; i < lobby->playerCount; i++) {
+        if (lobby->roundTrips[i] < 0) {
+            return -1;
+        }
+    }
+
+    return ChooseInputDelay(lobby->roundTrips, f_LobbyVariances, lobby->playerCount);
+}
+
+// Notes the host's own round trip: to the relay, or none, straight
+static void NoteHostRoundTrip(NetplayLobby *lobby) {
+    int roundTrip = 0;
+    int variance = 0;
+
+    if (!DoNetLinksReachEveryone() || GetNetLinkRoundTrip(0, &roundTrip, &variance)) {
+        lobby->roundTrips[0] = roundTrip;
+        f_LobbyVariances[0] = variance;
+    }
+}
+
+// Tells each guest who's waiting, and their place, with everyone's round
+// trips and the input delay
+static void SendLobby(const NetplayOptions *options, NetplayLobby *lobby) {
+    lobby->inputDelay = ChooseLobbyInputDelay(options, lobby);
+    for (int i = 1; i < lobby->playerCount; i++) {
+        NetMessage message = {.type = NET_MESSAGE_LOBBY};
+
+        message.as.lobby.playerIndex = (uint8_t)i;
+        message.as.lobby.playerCount = (uint8_t)lobby->playerCount;
+        // Unknown, the guests are told the least
+        message.as.lobby.inputDelay = (uint8_t)SDL_max(lobby->inputDelay, 0);
+        SDL_memcpy(message.as.lobby.names, lobby->names, sizeof(message.as.lobby.names));
+        for (int j = 0; j < lobby->playerCount; j++) {
+            message.as.lobby.roundTrips[j] = (lobby->roundTrips[j] < 0) ?
+                NET_ROUND_TRIP_UNKNOWN :
+                (uint16_t)SDL_min(lobby->roundTrips[j], NET_ROUND_TRIP_UNKNOWN - 1);
+        }
+
+        Send(f_Links[i], &message);
     }
 
     FlushNetLinks();
@@ -499,6 +637,7 @@ static bool HandleGatheringEvent(
     switch (event->type) {
         case NET_LINK_ROOM_OPENED:
             SDL_Log("Online: the room's code is %s", event->code);
+            SDL_strlcpy(f_RoomCode, event->code, sizeof(f_RoomCode));
             SDL_strlcpy(lobby->roomCode, event->code, sizeof(lobby->roomCode));
             lobby->isOpen = true;
             if (!options->isStartChosen) {
@@ -516,10 +655,15 @@ static bool HandleGatheringEvent(
             );
             return false;
         case NET_LINK_CONNECTED:
+        case NET_LINK_HOST_AWAY:
             break;
         case NET_LINK_RECEIVED:
             if (playerIndex >= 0) {
-                // A player says hello only once
+                // A player says hello only once, and then tells its round trip
+                if (Receive(event, &message) && message.type == NET_MESSAGE_PING) {
+                    lobby->roundTrips[playerIndex] = message.as.ping.roundTrip;
+                    f_LobbyVariances[playerIndex] = message.as.ping.variance;
+                }
             }
             else if (!Receive(event, &message) ||
                 message.type != NET_MESSAGE_HELLO ||
@@ -542,9 +686,11 @@ static bool HandleGatheringEvent(
             }
             else {
                 f_Links[lobby->playerCount] = event->link;
+                lobby->roundTrips[lobby->playerCount] = -1;
+                SDL_strlcpy(lobby->names[lobby->playerCount], message.as.hello.name, NET_NAME_SIZE);
                 lobby->playerCount++;
                 SDL_Log("Online: player %d joined", lobby->playerCount);
-                SendLobby(lobby->playerCount);
+                SendLobby(options, lobby);
             }
 
             break;
@@ -563,11 +709,16 @@ static bool HandleGatheringEvent(
                 SDL_Log("Online: player %d left before the start", playerIndex + 1);
                 for (int i = playerIndex; i + 1 < lobby->playerCount; i++) {
                     f_Links[i] = f_Links[i + 1];
+                    lobby->roundTrips[i] = lobby->roundTrips[i + 1];
+                    f_LobbyVariances[i] = f_LobbyVariances[i + 1];
+                    SDL_memcpy(lobby->names[i], lobby->names[i + 1], NET_NAME_SIZE);
                 }
 
                 lobby->playerCount--;
                 f_Links[lobby->playerCount] = -1;
-                SendLobby(lobby->playerCount);
+                lobby->roundTrips[lobby->playerCount] = -1;
+                lobby->names[lobby->playerCount][0] = '\0';
+                SendLobby(options, lobby);
             }
 
             break;
@@ -579,7 +730,11 @@ static bool HandleGatheringEvent(
 // The host waits for each guest's hello, gives it the next number, and
 // starts everyone once all have come, or when the wait says to. Through a
 // relay, it first waits for the room.
-static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
+static bool AwaitGuests(
+    const NetplayOptions *options,
+    NetplayWait wait,
+    const NetLinkEvent *first
+) {
     NetplayLobby lobby = {
         .isHost = true,
         .isOpen = options->relayAddress == NULL,
@@ -587,9 +742,26 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
         .playerIndex = 0,
     };
     const Uint64 deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
+    Uint64 nextUpdate = 0;
+    int inputDelay;
+
+    for (int i = 0; i < NET_PLAYER_MAX; i++) {
+        lobby.roundTrips[i] = -1;
+        f_LobbyVariances[i] = 0;
+    }
+
+    SDL_strlcpy(lobby.names[0], f_LocalName, NET_NAME_SIZE);
+
+    NoteHostRoundTrip(&lobby);
+    lobby.inputDelay = ChooseLobbyInputDelay(options, &lobby);
 
     if (lobby.isOpen && !options->isStartChosen) {
         SDL_Log("Online: waiting for %d more players", options->playerCount - lobby.playerCount);
+    }
+
+    // Coming back to a room, what made this game its host
+    if (first != NULL && !HandleGatheringEvent(first, options, &lobby)) {
+        return false;
     }
 
     while (options->isStartChosen || lobby.playerCount < options->playerCount) {
@@ -618,6 +790,56 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
             }
             while (PollNetLinks(0, &event));
         }
+
+        if (lobby.isOpen && SDL_GetTicks() >= nextUpdate) {
+            NoteHostRoundTrip(&lobby);
+            SendLobby(options, &lobby);
+            nextUpdate = SDL_GetTicks() + LOBBY_UPDATE_MS;
+        }
+    }
+
+    // To choose the input delay, every round trip must be known, which
+    // comes soon after each player joins
+    if (options->inputDelay == NETPLAY_INPUT_DELAY_AUTO) {
+        const Uint64 end = SDL_GetTicks() + ROUND_TRIP_WAIT_MS;
+
+        while (ChooseLobbyInputDelay(options, &lobby) < 0 && SDL_GetTicks() < end) {
+            NetLinkEvent event;
+
+            if (wait(&lobby) == NETPLAY_WAIT_STOP) {
+                return false;
+            }
+
+            if (PollNetLinks(SDL_max(options->waitMs, 1), &event)) {
+                do {
+                    if (!HandleGatheringEvent(&event, options, &lobby)) {
+                        return false;
+                    }
+                }
+                while (PollNetLinks(0, &event));
+            }
+        }
+    }
+
+    // A round trip still unknown counts as the host's
+    NoteHostRoundTrip(&lobby);
+    for (int i = 0; i < lobby.playerCount; i++) {
+        if (lobby.roundTrips[i] < 0) {
+            lobby.roundTrips[i] = lobby.roundTrips[0];
+        }
+    }
+
+    inputDelay = ChooseLobbyInputDelay(options, &lobby);
+    if (options->inputDelay == NETPLAY_INPUT_DELAY_AUTO) {
+        SDL_Log("Online: chose an input delay of %d frames for the round trips", inputDelay);
+        for (int i = 0; i < lobby.playerCount; i++) {
+            SDL_Log(
+                "Online: player %d's round trip %d ms, varying %d ms",
+                i + 1,
+                lobby.roundTrips[i],
+                f_LobbyVariances[i]
+            );
+        }
     }
 
     // Whoever connected without joining is too late
@@ -627,6 +849,9 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
         }
     }
 
+    // Everyone hears who plays, as they'll be told who leaves
+    SendLobby(options, &lobby);
+    SDL_memcpy(f_Names, lobby.names, sizeof(f_Names));
     for (int i = 1; i < lobby.playerCount; i++) {
         NetMessage save = {.type = NET_MESSAGE_SAVE};
         NetMessage start = {.type = NET_MESSAGE_START};
@@ -638,12 +863,12 @@ static bool AwaitGuests(const NetplayOptions *options, NetplayWait wait) {
 
         start.as.start.playerIndex = (uint8_t)i;
         start.as.start.playerCount = (uint8_t)lobby.playerCount;
-        start.as.start.inputDelay = (uint8_t)options->inputDelay;
+        start.as.start.inputDelay = (uint8_t)inputDelay;
         Send(f_Links[i], &start);
     }
 
     FlushNetLinks();
-    return Begin(0, lobby.playerCount, options->inputDelay);
+    return Begin(0, lobby.playerCount, inputDelay);
 }
 
 // Splits "name:port" into the name and the port, which defaults
@@ -678,19 +903,35 @@ static bool ParseAddress(
     return true;
 }
 
-static bool Host(const NetplayOptions *options, NetplayWait wait) {
+// Checks a host's options, and keeps its save, for a game that hosts, or
+// may come to; false if it can't
+static bool PrepareHosting(const NetplayOptions *options) {
     if (options->playerCount < 1 || options->playerCount > NET_PLAYER_MAX) {
         Fail("A session has 1 to %d players.", NET_PLAYER_MAX);
         return false;
     }
 
-    if (options->inputDelay < 0 || options->inputDelay > NET_INPUT_DELAY_MAX) {
+    if ((options->inputDelay < 0 && options->inputDelay != NETPLAY_INPUT_DELAY_AUTO) ||
+        options->inputDelay > NET_INPUT_DELAY_MAX) {
         Fail("The input delay is 0 to %d frames.", NET_INPUT_DELAY_MAX);
         return false;
     }
 
     if (options->saveSize > NET_SAVE_SIZE_MAX) {
         Fail("The save is too big to send.");
+        return false;
+    }
+
+    f_SaveSize = options->saveSize;
+    if (f_SaveSize != 0) {
+        SDL_memcpy(f_Save, options->save, f_SaveSize);
+    }
+
+    return true;
+}
+
+static bool Host(const NetplayOptions *options, NetplayWait wait) {
+    if (!PrepareHosting(options)) {
         return false;
     }
 
@@ -719,13 +960,8 @@ static bool Host(const NetplayOptions *options, NetplayWait wait) {
         SDL_Log("Online: hosting on port %u", options->port);
     }
 
-    f_SaveSize = options->saveSize;
-    if (f_SaveSize != 0) {
-        SDL_memcpy(f_Save, options->save, f_SaveSize);
-    }
-
     f_IsHost = true;
-    return AwaitGuests(options, wait);
+    return AwaitGuests(options, wait, NULL);
 }
 
 // Connects to the host, or to the relay and the host's room; false if the
@@ -798,11 +1034,13 @@ static Joining HandleJoiningEvent(
             NetMessage hello = {.type = NET_MESSAGE_HELLO};
 
             lobby->isOpen = true;
+            lobby->isWaitingForHost = false;
             f_Links[0] = 0;
             hello.as.hello.magic = NET_MAGIC;
             hello.as.hello.version = NET_PROTOCOL_VERSION;
             hello.as.hello.romChecksum = f_RomChecksum;
             hello.as.hello.buildChecksum = f_BuildChecksum;
+            SDL_strlcpy(hello.as.hello.name, f_LocalName, NET_NAME_SIZE);
             Send(0, &hello);
             FlushNetLinks();
             SDL_Log("Online: connected; waiting for the host to start");
@@ -824,6 +1062,13 @@ static Joining HandleJoiningEvent(
             if (message.type == NET_MESSAGE_LOBBY) {
                 lobby->playerCount = message.as.lobby.playerCount;
                 lobby->playerIndex = message.as.lobby.playerIndex;
+                lobby->inputDelay = message.as.lobby.inputDelay;
+                SDL_memcpy(lobby->names, message.as.lobby.names, sizeof(lobby->names));
+                for (int i = 0; i < NET_PLAYER_MAX; i++) {
+                    const uint16_t roundTrip = message.as.lobby.roundTrips[i];
+
+                    lobby->roundTrips[i] = (roundTrip == NET_ROUND_TRIP_UNKNOWN) ? -1 : roundTrip;
+                }
             }
             else if (message.type == NET_MESSAGE_SAVE) {
                 f_SaveSize = message.as.save.size;
@@ -836,6 +1081,7 @@ static Joining HandleJoiningEvent(
             else if (message.type == NET_MESSAGE_START &&
                 message.as.start.playerIndex > 0 &&
                 *hasSave) {
+                SDL_memcpy(f_Names, lobby->names, sizeof(f_Names));
                 (void)Begin(
                     message.as.start.playerIndex,
                     message.as.start.playerCount,
@@ -850,7 +1096,10 @@ static Joining HandleJoiningEvent(
             return JOINING_FAILED;
         case NET_LINK_CLOSED:
             f_Links[0] = -1;
-            if (lobby->isOpen) {
+            if (lobby->isWaitingForHost) {
+                Fail("The room has closed, as its host didn't come back.");
+            }
+            else if (lobby->isOpen) {
                 Fail("The host closed the connection.");
             }
             else {
@@ -858,6 +1107,10 @@ static Joining HandleJoiningEvent(
             }
 
             return JOINING_FAILED;
+        case NET_LINK_HOST_AWAY:
+            SDL_Log("Online: in the room, waiting for its host");
+            lobby->isWaitingForHost = true;
+            break;
         case NET_LINK_ROOM_OPENED:
         case NET_LINK_RELAY_LOST:
             break;
@@ -866,14 +1119,39 @@ static Joining HandleJoiningEvent(
     return JOINING_ON;
 }
 
+// For a guest: tells the host its round trip, to the relay or the host
+static void SendPing(void) {
+    NetMessage message = {.type = NET_MESSAGE_PING};
+    int roundTrip;
+    int variance;
+
+    if (GetNetLinkRoundTrip(0, &roundTrip, &variance)) {
+        message.as.ping.roundTrip = (uint16_t)SDL_min(roundTrip, NET_ROUND_TRIP_UNKNOWN - 1);
+        message.as.ping.variance = (uint16_t)SDL_min(variance, NET_ROUND_TRIP_UNKNOWN - 1);
+        Send(0, &message);
+        FlushNetLinks();
+    }
+}
+
 // A guest waits to connect, says hello, and waits for the start
-static bool Join(const NetplayOptions *options, NetplayWait wait) {
-    NetplayLobby lobby = {.isHost = false};
+// A guest, connecting, waits to be in, says hello, and waits for the start;
+// coming back to a room, the event that let it in comes first
+static bool AwaitStart(const NetplayOptions *options, NetplayWait wait, const NetLinkEvent *first) {
+    NetplayLobby lobby = {.isHost = false, .inputDelay = -1};
     Uint64 deadline;
+    Uint64 nextPing = 0;
     bool hasSave = false;
 
-    if (!ConnectToHost(options)) {
-        return false;
+    for (int i = 0; i < NET_PLAYER_MAX; i++) {
+        lobby.roundTrips[i] = -1;
+    }
+
+    if (first != NULL) {
+        const Joining joining = HandleJoiningEvent(first, options, &lobby, &hasSave);
+
+        if (joining != JOINING_ON) {
+            return joining == JOINING_STARTED;
+        }
     }
 
     deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
@@ -884,9 +1162,16 @@ static bool Join(const NetplayOptions *options, NetplayWait wait) {
             return false;
         }
 
-        if (!lobby.isOpen && SDL_GetTicks() > deadline) {
+        // A guest in a room that waits for its host waits as long as the
+        // relay holds the room
+        if (!lobby.isOpen && !lobby.isWaitingForHost && SDL_GetTicks() > deadline) {
             FailUnanswered(options);
             return false;
+        }
+
+        if (lobby.isOpen && SDL_GetTicks() >= nextPing) {
+            SendPing();
+            nextPing = SDL_GetTicks() + LOBBY_UPDATE_MS;
         }
 
         if (!PollNetLinks(options->waitMs, &event)) {
@@ -901,6 +1186,96 @@ static bool Join(const NetplayOptions *options, NetplayWait wait) {
             }
         }
         while (PollNetLinks(0, &event));
+    }
+}
+
+// A guest waits to connect, says hello, and waits for the start
+static bool Join(const NetplayOptions *options, NetplayWait wait) {
+    if (options->relayAddress != NULL) {
+        SDL_strlcpy(f_RoomCode, options->roomCode, sizeof(f_RoomCode));
+    }
+
+    return ConnectToHost(options) && AwaitStart(options, wait, NULL);
+}
+
+// A game that was in a relay's room comes back to it, ready to host, and
+// goes on as the host or a guest, as the relay says
+static bool Return(const NetplayOptions *options, NetplayWait wait) {
+    NetplayLobby lobby = {.isReturning = true, .inputDelay = -1};
+    char name[256];
+    uint16_t port;
+    Uint64 deadline;
+
+    for (int i = 0; i < NET_PLAYER_MAX; i++) {
+        lobby.roundTrips[i] = -1;
+    }
+
+    if (!PrepareHosting(options)) {
+        return false;
+    }
+
+    if (!ParseAddress(options->relayAddress, RELAY_DEFAULT_PORT, name, sizeof(name), &port)) {
+        Fail("Can't read the relay server's address %s.", options->relayAddress);
+        return false;
+    }
+
+    if (!ReturnToRelayRoom(name, port, options->roomCode, options->roomToken)) {
+        Fail("Can't find the relay server %s.", name);
+        return false;
+    }
+
+    SDL_Log(
+        "Online: coming back to room %s on the relay server %s:%u",
+        options->roomCode,
+        name,
+        port
+    );
+    SDL_strlcpy(f_RoomCode, options->roomCode, sizeof(f_RoomCode));
+    deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
+    while (true) {
+        NetLinkEvent event;
+
+        if (wait(&lobby) == NETPLAY_WAIT_STOP) {
+            return false;
+        }
+
+        if (!lobby.isWaitingForHost && SDL_GetTicks() > deadline) {
+            FailUnanswered(options);
+            return false;
+        }
+
+        if (!PollNetLinks(options->waitMs, &event)) {
+            continue;
+        }
+
+        switch (event.type) {
+            case NET_LINK_ROOM_OPENED:
+                SDL_Log("Online: back as the room's host");
+                f_IsHost = true;
+                return AwaitGuests(options, wait, &event);
+            case NET_LINK_CONNECTED:
+                SDL_Log("Online: back as a guest");
+                return AwaitStart(options, wait, &event);
+            case NET_LINK_HOST_AWAY:
+                SDL_Log("Online: back in the room, waiting for its host");
+                lobby.isWaitingForHost = true;
+                break;
+            case NET_LINK_REFUSED:
+                Fail("Can't come back to the room, as %s.", DescribeRelayRefusal(event.refusal));
+                return false;
+            case NET_LINK_CLOSED:
+            case NET_LINK_RELAY_LOST:
+                if (lobby.isWaitingForHost) {
+                    Fail("The room has closed, as its host didn't come back.");
+                }
+                else {
+                    FailUnanswered(options);
+                }
+
+                return false;
+            case NET_LINK_RECEIVED:
+                break;
+        }
     }
 }
 
@@ -927,11 +1302,21 @@ bool StartNetplay(const NetplayOptions *options, NetplayWait wait) {
     f_HasLinks = true;
     f_RomChecksum = options->romChecksum;
     f_BuildChecksum = options->buildChecksum;
+    CleanNetName((options->playerName != NULL) ? options->playerName : "", f_LocalName);
+    SDL_zeroa(f_Names);
     f_SaveSize = 0;
     ClearLinks();
     f_IsHost = false;
-    isStarted = (options->joinAddress != NULL || options->roomCode != NULL) ? Join(options, wait) :
-                                                                              Host(options, wait);
+    f_RoomCode[0] = '\0';
+    if (options->roomCode != NULL && options->roomToken != 0 && options->relayAddress != NULL) {
+        isStarted = Return(options, wait);
+    }
+    else if (options->joinAddress != NULL || options->roomCode != NULL) {
+        isStarted = Join(options, wait);
+    }
+    else {
+        isStarted = Host(options, wait);
+    }
     if (!isStarted) {
         StopNetplay();
     }
@@ -958,6 +1343,22 @@ void StopNetplay(void) {
 
 // --- Playing ---
 
+bool GetNetplayRoom(char code[RELAY_CODE_LENGTH + 1], uint64_t *token) {
+    *token = GetRelayRoomToken();
+    if (f_RoomCode[0] == '\0' || *token == 0) {
+        return false;
+    }
+
+    SDL_strlcpy(code, f_RoomCode, RELAY_CODE_LENGTH + 1);
+    return true;
+}
+
+void SetNetplayReturning(bool isReturning) {
+    if (f_HasLinks) {
+        SetNetLinksReturning(isReturning);
+    }
+}
+
 bool IsNetplayActive(void) {
     return f_IsActive;
 }
@@ -968,6 +1369,10 @@ int GetNetplayPlayerIndex(void) {
 
 int GetNetplayPlayerCount(void) {
     return f_PlayerCount;
+}
+
+const char *GetNetplayPlayerName(int playerIndex) {
+    return (playerIndex >= 0 && playerIndex < NET_PLAYER_MAX) ? f_Names[playerIndex] : "";
 }
 
 int FindMissingNetplayPlayer(long frame) {
@@ -983,6 +1388,7 @@ int FindMissingNetplayPlayer(long frame) {
 }
 
 NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
+    bool isSent = false;
     int missing;
 
     while (f_NextLocalFrame <= nextFrame + f_InputDelay) {
@@ -992,6 +1398,11 @@ NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
         StorePad(f_NextLocalFrame, f_PlayerIndex, &pad);
         SendLocalInput(f_NextLocalFrame, &pad);
         f_NextLocalFrame++;
+        isSent = true;
+    }
+
+    if (isSent) {
+        SendRecentLocalInputs();
     }
 
     SendPendingChecks();

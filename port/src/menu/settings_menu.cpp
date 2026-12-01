@@ -35,6 +35,7 @@ struct Menu {
     // the game for everyone; or NONE
     SettingsMenuRequest unconfirmedRequest;
     bool isConfirmFocusDue; // To put the cursor on the confirmation's Stay
+    char notice[160]; // Shown over the game, menu or not, or empty
     MenuSettings settings;
     MenuBindings defaultBindings;
     // The control that the next key, button or push binds, or -1
@@ -503,6 +504,26 @@ void SizeStyle(uint32_t height) {
     f_Menu.scale = scale;
 }
 
+// A line of news over the top of the game, which takes no input
+void LayOutNotice(uint32_t width, uint32_t height) {
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav;
+
+    ImGui::SetNextWindowPos(
+        ImVec2((float)width * 0.5f, (float)height * 0.06f),
+        ImGuiCond_Always,
+        ImVec2(0.5f, 0.0f)
+    );
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    if (ImGui::Begin("Notice", nullptr, flags)) {
+        ImGui::TextUnformatted(f_Menu.notice);
+    }
+
+    ImGui::End();
+}
+
 // Asks the program to quit, back to the main menu or altogether; online,
 // once the player confirms it
 void Request(SettingsMenuRequest request) {
@@ -523,8 +544,8 @@ void LayOutConfirmation() {
 
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(
-        isLeaving ? "Leave? The online game ends for everyone." :
-                    "Quit? The online game ends for everyone."
+        isLeaving ? "Leave? The game stops, and the others go back to the lobby." :
+                    "Quit? The game stops, and the others go back to the lobby."
     );
     ImGui::SameLine();
     if (ImGui::Button(isLeaving ? "Leave" : "Quit##confirmed")) {
@@ -766,7 +787,10 @@ void DrawSettingsMenu(
     SDL_GPURenderPass *pass;
     ImDrawData *drawData;
 
-    if ((!f_Menu.isOpen && !IsMainMenuOpen()) || commands == nullptr || swapchain == nullptr) {
+    if (!f_Menu.isReady ||
+        (!f_Menu.isOpen && !IsMainMenuOpen() && f_Menu.notice[0] == '\0') ||
+        commands == nullptr ||
+        swapchain == nullptr) {
         return;
     }
 
@@ -781,6 +805,11 @@ void DrawSettingsMenu(
     if (f_Menu.isOpen) {
         LayOutMenu(width, height);
     }
+
+    if (f_Menu.notice[0] != '\0') {
+        LayOutNotice(width, height);
+    }
+
     ImGui::Render();
     drawData = ImGui::GetDrawData();
     if (drawData->DisplaySize.x <= 0.0f || drawData->DisplaySize.y <= 0.0f) {
@@ -805,6 +834,10 @@ void DrawSettingsMenu(
 
 void SetSettingsMenuQuitButtons(bool isShown) {
     f_Menu.hasQuitButtons = isShown;
+}
+
+void SetMenuNotice(const char *notice) {
+    SDL_strlcpy(f_Menu.notice, (notice != nullptr) ? notice : "", sizeof(f_Menu.notice));
 }
 
 void SetSettingsMenuOnline(bool isOnline) {

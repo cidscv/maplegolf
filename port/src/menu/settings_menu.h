@@ -96,6 +96,10 @@ void SetSettingsMenuQuitButtons(bool isShown);
 // leaving, which ends the game for everyone
 void SetSettingsMenuOnline(bool isOnline);
 
+// Shows a line of news over the top of the game, whether a menu is open or
+// not, until it's set again; NULL or empty shows none
+void SetMenuNotice(const char *notice);
+
 // What the player asked for since the last call, once
 SettingsMenuRequest TakeSettingsMenuRequest(void);
 

@@ -240,14 +240,30 @@ the `[online]` settings for next time:
   shows the room's code, with **Copy**, and who has joined. The host
   chooses **Start the game** once at least one other player is there; up
   to 4 play.
+- **Your name** is what the others see in the lobby and in the game's
+  messages: up to 16 letters, digits and punctuation. Empty, you're your
+  player number. `--name NAME` gives it on the command line.
 - **Room code** and **Join a game** join a room; **Paste** takes a code
   from the clipboard. The lobby shows who's there until the host starts.
-- **Advanced** sets the input delay, for a host, and plays without the
-  relay: **Host on this port**, or the host's address and **Join at this
-  address**.
+- The lobby shows each player's ping, their round trip to the relay or
+  the host, and the input delay that the game would start with.
+- **Advanced** sets the input delay, for a host: chosen from the pings as
+  the game starts, by default, or a set number of frames. It also plays
+  without the relay: **Host on this port**, or the host's address and
+  **Join at this address**.
 
 If the game can't host or join, the page says why. **Cancel** or
 **Leave**, or Escape or B, leaves the lobby.
+
+When an online game through the relay ends, as when a player leaves or
+drops, or the games go out of step, everyone else's game comes back to
+the same room's lobby by itself, saying why, and the host starts the next
+game when ready, with the same code. A player who drops can join again by
+it. The relay keeps the room for a minute: the host's place is kept for
+the host for 20 seconds, and if the host doesn't come back, or left, the
+first game back takes its place. Leave game goes to the main menu instead,
+and its player can come back by the code. A game straight between players
+goes back to the main menu.
 
 #### From the command line
 
@@ -283,10 +299,23 @@ build/pc/linux/port/src/mariogolf64 --join HOST[:PORT] baserom.us.z64
 
 Each player plays with their first controller, or the keyboard, which
 plays the port of their player number. Each controller reaches the game
-the input delay after it's read, 3 frames by default (a tenth of a
-second), so that it has time to reach the other players; the host sets it
-for everyone, with `--input-delay` or on the Multiplayer page. Each game waits for every player's controller before it
-plays a frame, and stops if a player it waits for leaves. A host gives
+the input delay after it's read, so that it has time to reach the other
+players; the host sets it for everyone. From the Multiplayer page, it's
+chosen from the players' pings by default: enough frames for the slowest
+trip between two players, and one more, from 2 to 10. `--input-delay N`
+sets it, 3 frames (a tenth of a second) by default, and `--input-delay
+auto` chooses it as the menu does. Each game waits for every player's
+controller before it plays a frame. After a second's wait, it shows whom
+it waits for, and the settings menu opens to leave. It stops if a player
+it waits for leaves, and a player whose game or network goes silent counts
+as gone after 5 to 10 seconds; the host tells the others who left.
+
+Each game sends its controller for each frame reliably, and with it its
+last 8 frames' again, unreliably, so that a lost packet costs no wait for
+it to be sent again. Through a relay, the relay passes each guest's
+controller straight to every other player, rather than through the host;
+straight between games, the host passes it on. Between frames, each game
+listens for the others' rather than sleeps. A host gives
 the relay 10 seconds to make its room, and a guest gives the relay or the
 host 10 seconds to answer.
 
@@ -397,8 +426,10 @@ The other sanitizer presets each look for one kind of problem:
 
 The fuzz targets in `tests/` feed generated input to the port's parsers of
 outside data: `input_script_fuzz` to the input script parser,
-`config_fuzz` to the settings file's reader, and `rom_image_fuzz` to the
-ROM's byte-order detection. Each target checks
+`config_fuzz` to the settings file's reader, `rom_image_fuzz` to the
+ROM's byte-order detection, `net_message_fuzz` to the reader of online
+play's messages, and `relay_message_fuzz` to the reader of the relay
+server's. Each target checks
 properties that must hold for any input, such as that a script reads back
 the same after it's written. Every preset's tests run each target over its
 saved inputs in `tests/fuzz_corpus/TARGET`.

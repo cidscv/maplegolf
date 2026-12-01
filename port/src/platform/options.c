@@ -15,13 +15,16 @@
 
 static void PrintUsage(const char *program) {
     SDL_Log(
-        "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--frame-rate N] [--fullscreen] [--save PATH] [--config PATH] "
-        "[--gpu-debug] [--headless] "
+        "Usage: %s [--scale N] [--resolution HEIGHT] [--aspect SHAPE] [--frame-rate N] "
+        "[--fullscreen] [--save PATH] [--config PATH] "
+        "[--gpu-debug] [--headless [--real-time]] "
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
         "[--screenshot-tween N] "
         "[--input-script PATH] "
-        "[--record PATH] [--state-log PATH] [--host PORT | --host-room] [--players N] [--input-delay N] "
-        "[--join HOST[:PORT] | --join-room CODE] [--relay HOST[:PORT]] [--test-desync FRAME] "
+        "[--record PATH] [--state-log PATH] [--host PORT | --host-room] [--players N] "
+        "[--input-delay N|auto] "
+        "[--join HOST[:PORT] | --join-room CODE] [--relay HOST[:PORT]] [--name NAME] "
+        "[--test-desync FRAME] "
         "[--version] [ROM]",
         program
     );
@@ -159,9 +162,18 @@ bool ParseOptions(int argc, char **argv, Options *options) {
 
             options->playerCount = (int)number;
         }
+        else if (SDL_strcmp(argument, "--input-delay") == 0 &&
+            i + 1 < argc &&
+            SDL_strcmp(argv[i + 1], "auto") == 0) {
+            options->inputDelay = OPTIONS_INPUT_DELAY_AUTO;
+            i++;
+        }
         else if (SDL_strcmp(argument, "--input-delay") == 0 && i + 1 < argc) {
             if (!ReadNumber(argv[++i], 0, OPTIONS_INPUT_DELAY_MAX, &number)) {
-                SDL_Log("The input delay must be from 0 to %d frames", OPTIONS_INPUT_DELAY_MAX);
+                SDL_Log(
+                    "The input delay must be from 0 to %d frames, or auto",
+                    OPTIONS_INPUT_DELAY_MAX
+                );
                 return false;
             }
 
@@ -187,11 +199,32 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         else if (SDL_strcmp(argument, "--join-room") == 0 && i + 1 < argc) {
             options->roomCode = argv[++i];
         }
+        else if (SDL_strcmp(argument, "--return-room") == 0 && i + 1 < argc) {
+            options->returnRoomCode = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--room-token") == 0 && i + 1 < argc) {
+            char *end;
+
+            options->roomToken = (uint64_t)SDL_strtoull(argv[++i], &end, 16);
+            if (*end != '\0' || options->roomToken == 0) {
+                SDL_Log("A room's token is a number in hexadecimal, not 0");
+                return false;
+            }
+        }
+        else if (SDL_strcmp(argument, "--online-notice") == 0 && i + 1 < argc) {
+            options->onlineNotice = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--name") == 0 && i + 1 < argc) {
+            options->playerName = argv[++i];
+        }
         else if (SDL_strcmp(argument, "--relay") == 0 && i + 1 < argc) {
             options->relayAddress = argv[++i];
         }
         else if (SDL_strcmp(argument, "--headless") == 0) {
             options->isHeadless = true;
+        }
+        else if (SDL_strcmp(argument, "--real-time") == 0) {
+            options->isRealTime = true;
         }
         else if (SDL_strcmp(argument, "--fullscreen") == 0) {
             options->isFullscreen = true;
@@ -212,9 +245,14 @@ bool ParseOptions(int argc, char **argv, Options *options) {
     }
 
     if ((options->isHosting ? 1 : 0) + (options->joinAddress != NULL ? 1 : 0) +
-            (options->roomCode != NULL ? 1 : 0) >
+            (options->roomCode != NULL ? 1 : 0) + (options->returnRoomCode != NULL ? 1 : 0) >
         1) {
         SDL_Log("A game either hosts or joins, once");
+        return false;
+    }
+
+    if ((options->returnRoomCode != NULL) != (options->roomToken != 0)) {
+        SDL_Log("--return-room and --room-token go together");
         return false;
     }
 
@@ -244,6 +282,10 @@ static const DroppedOption f_DroppedOptions[] = {
     {"--input-delay", 1},
     {"--join", 1},
     {"--join-room", 1},
+    {"--name", 1},
+    {"--return-room", 1},
+    {"--room-token", 1},
+    {"--online-notice", 1},
     {"--test-desync", 1},
     {"--input-script", 1},
     {"--record", 1},
@@ -254,6 +296,7 @@ static const DroppedOption f_DroppedOptions[] = {
     {"--render-screenshot", 1},
     {"--screenshot-tween", 1},
     {"--headless", 0},
+    {"--real-time", 0},
     {"--version", 0},
 };
 

@@ -15,6 +15,8 @@
 #define OPTIONS_DEFAULT_INPUT_DELAY 3
 #define OPTIONS_PLAYER_MAX 4
 #define OPTIONS_INPUT_DELAY_MAX 30
+// For --input-delay auto, chosen from the players' round trips
+#define OPTIONS_INPUT_DELAY_AUTO (-1)
 
 typedef struct Options {
     const char *romPath;
@@ -40,14 +42,24 @@ typedef struct Options {
     bool isRoomHosted; // Through the relay server, not on hostPort
     int hostPort;
     int playerCount;
-    int inputDelay; // In the game's frames
+    int inputDelay; // In the game's frames, or OPTIONS_INPUT_DELAY_AUTO
     const char *joinAddress;
     const char *roomCode; // As typed
     const char *relayAddress; // "name" or "name:port", or NULL for the built-in
+    const char *playerName; // Online, or NULL for the settings'
+    // To come back to a relay's room after a session in it ended, which the
+    // program gives itself as it restarts: the room's code, this game's
+    // token, and why the session ended, for the lobby to say; or NULL
+    const char *returnRoomCode;
+    uint64_t roomToken;
+    const char *onlineNotice;
     long testDesyncFrame; // A frame to change the game's state at, or -1
     bool isFullscreen;
     bool isGpuDebug;
     bool isHeadless;
+    // For a headless run: whether it keeps the game's pace, as a window
+    // does, rather than run as fast as it can, as for online tests
+    bool isRealTime;
     bool isVersionShown; // To print the version and end
 } Options;
 
@@ -55,15 +67,15 @@ typedef struct Options {
 // and gives false
 bool ParseOptions(int argc, char **argv, Options *options);
 
-// Whether a run that stopped after the given retraces and game frames had
-// reached a limit that the options set. Without a limit, any stop ends the
-// run as it should; with one, a stop before it, as when the player closes
-// the window or the host ends the program, leaves the run unfinished.
 // The command line to start the program again with, back to its main menu:
 // argv but for the options that play a game at once, online, from a script,
 // or for a test. NULL-ended, in one block, for SDL_free; NULL if it can't.
 char **MakeRestartArguments(int argc, char **argv);
 
+// Whether a run that stopped after the given retraces and game frames had
+// reached a limit that the options set. Without a limit, any stop ends the
+// run as it should; with one, a stop before it, as when the player closes
+// the window or the host ends the program, leaves the run unfinished.
 bool HasRunReachedLimit(const Options *options, long frames, long gameFrames);
 
 #endif

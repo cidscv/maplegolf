@@ -29,20 +29,36 @@
 #define CHANNEL_COUNT 1
 // How long a game may be connected without making or joining a room
 #define IDLE_TIMEOUT_MS 15000
+// How long a game may answer nothing before it's gone, at the least and the
+// most, as ENet judges by its round trip
+#define PEER_TIMEOUT_MIN_MS 5000
+#define PEER_TIMEOUT_MAX_MS 10000
+// How long a room without a host stays, for its games to come back; and,
+// of that, how long the host's place waits for a host coming back
+#define ROOM_HOLD_MS 60000
+#define HOST_RESERVE_MS 20000
+// The tokens that a room remembers, of the games that have been in it
+#define MEMBER_MAX 16
 #define SERVICE_WAIT_MS 100
 #define CLOSE_TIMEOUT_MS 1000
 
 typedef struct Room {
     bool isOpen;
     char code[RELAY_CODE_LENGTH + 1];
-    ENetPeer *host;
+    ENetPeer *host; // NULL while the room is held for a host to come
     ENetPeer *guests[RELAY_GUEST_MAX + 1]; // By place, from 1
+    bool isWaiting[RELAY_GUEST_MAX + 1]; // A guest in, waiting for a host
+    uint64_t members[MEMBER_MAX]; // The tokens of games that have been in it
+    int memberCount;
+    enet_uint32 heldSince; // When the host's place emptied
+    uint64_t reservedToken; // While held, the host coming back's, or 0
 } Room;
 
 typedef struct PeerState {
     int room; // -1 for none
     int place; // 0 for the host, or the guest's place
     enet_uint32 connectedAt;
+    uint64_t token; // In a room, the game's, to come back with
 } PeerState;
 
 static volatile sig_atomic_t f_ShouldStop;
@@ -111,6 +127,51 @@ static unsigned RandomBelow(unsigned limit) {
     return value % limit;
 }
 
+// A token, which nobody can guess, and never 0
+static uint64_t MakeToken(void) {
+    uint64_t token = 0;
+
+    while (token == 0) {
+        if (f_Random == NULL || fread(&token, sizeof(token), 1, f_Random) != 1) {
+            token = ((uint64_t)rand() << 32) ^ (uint64_t)rand() ^ (uint64_t)time(NULL);
+        }
+    }
+
+    return token;
+}
+
+static void RememberMember(Room *room, uint64_t token) {
+    room->members[room->memberCount % MEMBER_MAX] = token;
+    room->memberCount++;
+}
+
+static bool IsMember(const Room *room, uint64_t token) {
+    const int count = (room->memberCount < MEMBER_MAX) ? room->memberCount : MEMBER_MAX;
+
+    for (int i = 0; token != 0 && i < count; i++) {
+        if (room->members[i] == token) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// Whether a game's greeting is this relay's, or else refuses it
+static bool IsGreeting(ENetPeer *peer, uint32_t magic, uint8_t version) {
+    if (magic != RELAY_MAGIC) {
+        Refuse(peer, RELAY_REFUSAL_MALFORMED);
+        return false;
+    }
+
+    if (version != RELAY_PROTOCOL_VERSION) {
+        Refuse(peer, RELAY_REFUSAL_VERSION);
+        return false;
+    }
+
+    return true;
+}
+
 static int FindRoom(const char *code) {
     int i;
 
@@ -134,7 +195,8 @@ static void MakeCode(char *code) {
         }
 
         code[RELAY_CODE_LENGTH] = '\0';
-    } while (FindRoom(code) >= 0);
+    }
+    while (FindRoom(code) >= 0);
 }
 
 static void OpenRoom(ENetPeer *peer, const RelayMessage *message) {
@@ -142,13 +204,7 @@ static void OpenRoom(ENetPeer *peer, const RelayMessage *message) {
     PeerState *state = StateOf(peer);
     int i;
 
-    if (message->as.create.magic != RELAY_MAGIC) {
-        Refuse(peer, RELAY_REFUSAL_MALFORMED);
-        return;
-    }
-
-    if (message->as.create.version != RELAY_PROTOCOL_VERSION) {
-        Refuse(peer, RELAY_REFUSAL_VERSION);
+    if (!IsGreeting(peer, message->as.create.magic, message->as.create.version)) {
         return;
     }
 
@@ -169,36 +225,34 @@ static void OpenRoom(ENetPeer *peer, const RelayMessage *message) {
     f_Rooms[i].host = peer;
     state->room = i;
     state->place = 0;
+    state->token = MakeToken();
+    RememberMember(&f_Rooms[i], state->token);
     f_OpenRooms++;
     memcpy(created.as.created.code, f_Rooms[i].code, sizeof(created.as.created.code));
+    created.as.created.token = state->token;
     Send(peer, &created);
     Log("Opened room %s (%d open)", f_Rooms[i].code, f_OpenRooms);
 }
 
-static void JoinRoom(ENetPeer *peer, const RelayMessage *message) {
+// Tells a guest it's in, and the host of it
+static void AdmitGuest(Room *room, int place) {
     RelayMessage reply = {.type = RELAY_MESSAGE_JOINED};
+
+    room->isWaiting[place] = false;
+    reply.as.joined.token = StateOf(room->guests[place])->token;
+    Send(room->guests[place], &reply);
+    reply.type = RELAY_MESSAGE_GUEST_JOINED;
+    reply.as.guest.place = (uint8_t)place;
+    Send(room->host, &reply);
+}
+
+// Puts a game in a room's first free place, with its token, or a new one;
+// while the room has no host, the game waits for one
+static void AddGuest(int roomIndex, ENetPeer *peer, uint64_t token) {
+    Room *room = &f_Rooms[roomIndex];
     PeerState *state = StateOf(peer);
-    Room *room;
-    int roomIndex;
     int place;
 
-    if (message->as.join.magic != RELAY_MAGIC) {
-        Refuse(peer, RELAY_REFUSAL_MALFORMED);
-        return;
-    }
-
-    if (message->as.join.version != RELAY_PROTOCOL_VERSION) {
-        Refuse(peer, RELAY_REFUSAL_VERSION);
-        return;
-    }
-
-    roomIndex = FindRoom(message->as.join.code);
-    if (roomIndex < 0) {
-        Refuse(peer, RELAY_REFUSAL_NO_ROOM);
-        return;
-    }
-
-    room = &f_Rooms[roomIndex];
     for (place = 1; place <= RELAY_GUEST_MAX && room->guests[place] != NULL; place++) {
     }
 
@@ -210,11 +264,134 @@ static void JoinRoom(ENetPeer *peer, const RelayMessage *message) {
     room->guests[place] = peer;
     state->room = roomIndex;
     state->place = place;
-    Send(peer, &reply);
+    state->token = (token != 0) ? token : MakeToken();
+    if (!IsMember(room, state->token)) {
+        RememberMember(room, state->token);
+    }
 
-    reply.type = RELAY_MESSAGE_GUEST_JOINED;
-    reply.as.guest.place = (uint8_t)place;
-    Send(room->host, &reply);
+    if (room->host != NULL) {
+        AdmitGuest(room, place);
+    }
+    else {
+        RelayMessage waiting = {.type = RELAY_MESSAGE_WAITING};
+
+        room->isWaiting[place] = true;
+        Send(peer, &waiting);
+    }
+}
+
+// Makes a game the room's host, which may have waited in it as a guest, and
+// lets in the guests that waited for one
+static void TakeHostPlace(int roomIndex, ENetPeer *peer, uint64_t token) {
+    Room *room = &f_Rooms[roomIndex];
+    PeerState *state = StateOf(peer);
+    RelayMessage created = {.type = RELAY_MESSAGE_CREATED};
+    int place;
+
+    if (state->room == roomIndex && state->place > 0) {
+        room->guests[state->place] = NULL;
+        room->isWaiting[state->place] = false;
+    }
+
+    room->host = peer;
+    room->heldSince = 0;
+    room->reservedToken = 0;
+    state->room = roomIndex;
+    state->place = 0;
+    state->token = token;
+    memcpy(created.as.created.code, room->code, sizeof(created.as.created.code));
+    created.as.created.token = token;
+    Send(peer, &created);
+    Log("Room %s has a host again", room->code);
+    for (place = 1; place <= RELAY_GUEST_MAX; place++) {
+        if (room->guests[place] != NULL && room->isWaiting[place]) {
+            AdmitGuest(room, place);
+        }
+    }
+}
+
+// While a room has no host, and its place isn't kept for one coming back,
+// the first game waiting in the room takes it
+static void PromoteWaitingGuest(int roomIndex) {
+    Room *room = &f_Rooms[roomIndex];
+
+    if (room->host != NULL || room->reservedToken != 0) {
+        return;
+    }
+
+    for (int place = 1; place <= RELAY_GUEST_MAX; place++) {
+        if (room->guests[place] != NULL && room->isWaiting[place]) {
+            ENetPeer *peer = room->guests[place];
+
+            TakeHostPlace(roomIndex, peer, StateOf(peer)->token);
+            return;
+        }
+    }
+}
+
+static void JoinRoom(ENetPeer *peer, const RelayMessage *message) {
+    int roomIndex;
+
+    if (!IsGreeting(peer, message->as.join.magic, message->as.join.version)) {
+        return;
+    }
+
+    roomIndex = FindRoom(message->as.join.code);
+    if (roomIndex < 0) {
+        Refuse(peer, RELAY_REFUSAL_NO_ROOM);
+        return;
+    }
+
+    AddGuest(roomIndex, peer, 0);
+}
+
+// A game that was in a room comes back to it: as its host, if the host's
+// place is empty and its to take, or else as a guest
+static void ReturnToRoom(ENetPeer *peer, const RelayMessage *message) {
+    const uint64_t token = message->as.returning.token;
+    Room *room;
+    int roomIndex;
+
+    if (!IsGreeting(peer, message->as.returning.magic, message->as.returning.version)) {
+        return;
+    }
+
+    roomIndex = FindRoom(message->as.returning.code);
+    if (roomIndex < 0) {
+        Refuse(peer, RELAY_REFUSAL_NO_ROOM);
+        return;
+    }
+
+    room = &f_Rooms[roomIndex];
+    if (!IsMember(room, token)) {
+        AddGuest(roomIndex, peer, 0);
+    }
+    else if (room->host == NULL && (room->reservedToken == 0 || room->reservedToken == token)) {
+        TakeHostPlace(roomIndex, peer, token);
+    }
+    else {
+        AddGuest(roomIndex, peer, token);
+    }
+}
+
+// The host's game has gone: lets its guests go, to come back, and holds the
+// room, with the host's place kept for it if it's coming back
+static void HoldRoom(int roomIndex, bool isHostReturning, uint64_t hostToken) {
+    Room *room = &f_Rooms[roomIndex];
+
+    room->host = NULL;
+    room->heldSince = enet_time_get();
+    room->reservedToken = isHostReturning ? hostToken : 0;
+    for (int place = 1; place <= RELAY_GUEST_MAX; place++) {
+        if (room->guests[place] != NULL && !room->isWaiting[place]) {
+            StateOf(room->guests[place])->room = -1;
+            enet_peer_disconnect_later(room->guests[place], RELAY_GOODBYE_ROOM_HELD);
+            room->guests[place] = NULL;
+        }
+    }
+
+    Log("Holding room %s%s", room->code, isHostReturning ? " for its host" : "");
+    PromoteWaitingGuest(roomIndex);
 }
 
 // Lets every guest go, and frees the room
@@ -234,13 +411,18 @@ static void CloseRoom(int roomIndex) {
     Log("Closed room %s (%d open)", room->code, f_OpenRooms);
 }
 
-// Passes a guest's DATA to the host, or the host's to a guest, marking it
-// with the guest's place, or 0 for the guest. Gives whether the packet
-// went, and is no longer this one's to destroy.
+// Passes a guest's DATA to the host, and if it's for everyone, to the
+// other guests too, marked with the guest's place; or the host's to a
+// guest, marked 0. Gives whether the packet went, and is no longer this
+// one's to destroy.
 static bool Forward(ENetPeer *from, ENetPacket *packet, const RelayMessage *message) {
     const PeerState *state = StateOf(from);
     Room *room = &f_Rooms[state->room];
-    ENetPeer *to;
+
+    // Nothing goes between games until the room has its host
+    if (room->host == NULL || (state->place > 0 && room->isWaiting[state->place])) {
+        return false;
+    }
 
     if (state->place == 0) {
         const int place = message->as.data.place;
@@ -249,15 +431,22 @@ static bool Forward(ENetPeer *from, ENetPacket *packet, const RelayMessage *mess
             return false;
         }
 
-        to = room->guests[place];
         packet->data[1] = 0;
-    }
-    else {
-        to = room->host;
-        packet->data[1] = (uint8_t)state->place;
+        return enet_peer_send(room->guests[place], 0, packet) == 0;
     }
 
-    return enet_peer_send(to, 0, packet) == 0;
+    // Each send holds the one packet, which ENet frees after the last
+    packet->data[1] = (uint8_t)state->place;
+    (void)enet_peer_send(room->host, 0, packet);
+    if (message->as.data.place == RELAY_PLACE_EVERYONE) {
+        for (int place = 1; place <= RELAY_GUEST_MAX; place++) {
+            if (place != state->place && room->guests[place] != NULL) {
+                (void)enet_peer_send(room->guests[place], 0, packet);
+            }
+        }
+    }
+
+    return packet->referenceCount > 0;
 }
 
 static void Kick(ENetPeer *host, int place) {
@@ -287,6 +476,9 @@ static void Receive(ENetPeer *peer, ENetPacket *packet) {
         else if (message.type == RELAY_MESSAGE_JOIN) {
             JoinRoom(peer, &message);
         }
+        else if (message.type == RELAY_MESSAGE_RETURN) {
+            ReturnToRoom(peer, &message);
+        }
         else {
             Refuse(peer, RELAY_REFUSAL_MALFORMED);
         }
@@ -303,14 +495,18 @@ static void Receive(ENetPeer *peer, ENetPacket *packet) {
     }
 }
 
-static void Disconnect(ENetPeer *peer) {
+static void Disconnect(ENetPeer *peer, enet_uint32 goodbye) {
     PeerState *state = StateOf(peer);
 
     if (state->room >= 0) {
         Room *room = &f_Rooms[state->room];
 
         if (state->place == 0) {
-            CloseRoom(state->room);
+            HoldRoom(state->room, goodbye == RELAY_GOODBYE_RETURNING, state->token);
+        }
+        else if (room->isWaiting[state->place]) {
+            room->guests[state->place] = NULL;
+            room->isWaiting[state->place] = false;
         }
         else {
             RelayMessage left = {.type = RELAY_MESSAGE_GUEST_LEFT};
@@ -324,6 +520,28 @@ static void Disconnect(ENetPeer *peer) {
     state->room = -1;
 }
 
+// Gives the host's place of a room held too long for its host to anyone,
+// and closes a room that nobody has hosted for longer
+static void SweepHeldRooms(void) {
+    const enet_uint32 now = enet_time_get();
+
+    for (int i = 0; i < f_RoomMax; i++) {
+        Room *room = &f_Rooms[i];
+
+        if (!room->isOpen || room->host != NULL) {
+            continue;
+        }
+
+        if (now - room->heldSince > ROOM_HOLD_MS) {
+            CloseRoom(i);
+        }
+        else if (room->reservedToken != 0 && now - room->heldSince > HOST_RESERVE_MS) {
+            room->reservedToken = 0;
+            PromoteWaitingGuest(i);
+        }
+    }
+}
+
 // Lets go of games that connect and never make or join a room
 static void DropIdlePeers(void) {
     const enet_uint32 now = enet_time_get();
@@ -332,7 +550,8 @@ static void DropIdlePeers(void) {
     for (i = 0; i < f_Host->peerCount; i++) {
         ENetPeer *peer = &f_Host->peers[i];
 
-        if (peer->state == ENET_PEER_STATE_CONNECTED && f_PeerStates[i].room < 0 &&
+        if (peer->state == ENET_PEER_STATE_CONNECTED &&
+            f_PeerStates[i].room < 0 &&
             now - f_PeerStates[i].connectedAt > IDLE_TIMEOUT_MS) {
             f_PeerStates[i].connectedAt = now;
             enet_peer_disconnect(peer, RELAY_GOODBYE_IDLE);
@@ -349,6 +568,10 @@ static void Serve(void) {
         if (enet_host_service(f_Host, &event, SERVICE_WAIT_MS) > 0) {
             switch (event.type) {
                 case ENET_EVENT_TYPE_CONNECT:
+                    // A game that answers nothing for 5 to 10 seconds is
+                    // gone, and its room hears so, rather than in ENet's
+                    // half a minute
+                    enet_peer_timeout(event.peer, 0, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS);
                     StateOf(event.peer)->room = -1;
                     StateOf(event.peer)->connectedAt = enet_time_get();
                     break;
@@ -356,7 +579,7 @@ static void Serve(void) {
                     Receive(event.peer, event.packet);
                     break;
                 case ENET_EVENT_TYPE_DISCONNECT:
-                    Disconnect(event.peer);
+                    Disconnect(event.peer, event.data);
                     break;
                 case ENET_EVENT_TYPE_NONE:
                     break;
@@ -366,6 +589,7 @@ static void Serve(void) {
         if (enet_time_get() - lastSweep > 1000) {
             lastSweep = enet_time_get();
             DropIdlePeers();
+            SweepHeldRooms();
         }
     }
 }
@@ -408,11 +632,14 @@ int main(int argc, char **argv) {
     int i;
 
     for (i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--port") == 0 && i + 1 < argc && ReadNumber(argv[i + 1], 1, 65535, &number)) {
+        if (strcmp(argv[i], "--port") == 0 &&
+            i + 1 < argc &&
+            ReadNumber(argv[i + 1], 1, 65535, &number)) {
             address.port = (enet_uint16)number;
             i++;
         }
-        else if (strcmp(argv[i], "--max-rooms") == 0 && i + 1 < argc &&
+        else if (strcmp(argv[i], "--max-rooms") == 0 &&
+            i + 1 < argc &&
             ReadNumber(argv[i + 1], 1, ROOM_MAX_LIMIT, &number)) {
             roomMax = number;
             i++;

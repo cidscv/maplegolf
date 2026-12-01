@@ -21,6 +21,8 @@ extern "C" {
 
 // Room for an address, name:port, and its NUL
 #define MAIN_MENU_ADDRESS_SIZE 256
+// Room for a player's name and its NUL
+#define MAIN_MENU_NAME_SIZE 17
 // Room for a room's code and its NUL
 #define MAIN_MENU_CODE_SIZE 6
 #define MAIN_MENU_PLAYER_MAX 4
@@ -42,10 +44,12 @@ typedef enum MainMenuChoice {
 
 // What the Multiplayer page holds, which the program keeps in its settings
 typedef struct MainMenuOnline {
+    char playerName[MAIN_MENU_NAME_SIZE]; // Empty for none
     char relayAddress[MAIN_MENU_ADDRESS_SIZE]; // Empty for the build's own
     char roomCode[MAIN_MENU_CODE_SIZE];
     char directAddress[MAIN_MENU_ADDRESS_SIZE];
     int directPort;
+    bool isInputDelayAuto; // Chosen from the players' round trips
     int inputDelay;
 } MainMenuOnline;
 
@@ -62,6 +66,17 @@ typedef struct MainMenuLobby {
     int port; // For a host straight, the port it listens on
     int playerCount; // The host included; 0 while unknown
     int playerIndex; // The local player's place, the host's 0
+    // Each player's round trip to the relay or the host, in milliseconds,
+    // or -1 while unknown
+    int roundTrips[MAIN_MENU_PLAYER_MAX];
+    int inputDelay; // That the game would start with, or -1 while unknown
+    bool isInputDelayAuto; // For a host: whether it's chosen from the trips
+    char names[MAIN_MENU_PLAYER_MAX][MAIN_MENU_NAME_SIZE]; // Each, or empty
+    // Coming back to the room after a session, before the relay says as
+    // what; and, as a guest, waiting for the room's host to come
+    bool isReturning;
+    bool isWaitingForHost;
+    char notice[512]; // Why the last session ended, or empty
 } MainMenuLobby;
 
 // Opens the menu, with the version shown at its foot

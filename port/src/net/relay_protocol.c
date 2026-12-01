@@ -4,8 +4,11 @@
 
 #define CREATE_SIZE 6
 #define JOIN_SIZE (6 + RELAY_CODE_LENGTH)
-#define CREATED_SIZE (1 + RELAY_CODE_LENGTH)
-#define JOINED_SIZE 1
+#define TOKEN_SIZE 8
+#define CREATED_SIZE (1 + RELAY_CODE_LENGTH + TOKEN_SIZE)
+#define JOINED_SIZE (1 + TOKEN_SIZE)
+#define RETURN_SIZE (6 + RELAY_CODE_LENGTH + TOKEN_SIZE)
+#define WAITING_SIZE 1
 #define REFUSED_SIZE 2
 #define GUEST_SIZE 2
 #define DATA_HEADER_SIZE 2
@@ -17,9 +20,18 @@ static void Put32(uint8_t *bytes, uint32_t value) {
     bytes[3] = (uint8_t)(value >> 24);
 }
 
+static void Put64(uint8_t *bytes, uint64_t value) {
+    Put32(bytes, (uint32_t)value);
+    Put32(bytes + 4, (uint32_t)(value >> 32));
+}
+
 static uint32_t Get32(const uint8_t *bytes) {
     return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) |
         ((uint32_t)bytes[3] << 24);
+}
+
+static uint64_t Get64(const uint8_t *bytes) {
+    return Get32(bytes) | ((uint64_t)Get32(bytes + 4) << 32);
 }
 
 static bool IsCodeLetter(char letter) {
@@ -85,9 +97,23 @@ size_t EncodeRelayMessage(const RelayMessage *message, uint8_t *bytes) {
             }
 
             memcpy(&bytes[1], message->as.created.code, RELAY_CODE_LENGTH);
+            Put64(&bytes[1 + RELAY_CODE_LENGTH], message->as.created.token);
             return CREATED_SIZE;
         case RELAY_MESSAGE_JOINED:
+            Put64(&bytes[1], message->as.joined.token);
             return JOINED_SIZE;
+        case RELAY_MESSAGE_RETURN:
+            if (!IsRelayCode(message->as.returning.code)) {
+                return 0;
+            }
+
+            Put32(&bytes[1], message->as.returning.magic);
+            bytes[5] = message->as.returning.version;
+            memcpy(&bytes[6], message->as.returning.code, RELAY_CODE_LENGTH);
+            Put64(&bytes[6 + RELAY_CODE_LENGTH], message->as.returning.token);
+            return RETURN_SIZE;
+        case RELAY_MESSAGE_WAITING:
+            return WAITING_SIZE;
         case RELAY_MESSAGE_REFUSED:
             bytes[1] = message->as.refused.reason;
             return REFUSED_SIZE;
@@ -146,9 +172,28 @@ bool DecodeRelayMessage(const uint8_t *bytes, size_t size, RelayMessage *message
 
             memcpy(message->as.created.code, &bytes[1], RELAY_CODE_LENGTH);
             message->as.created.code[RELAY_CODE_LENGTH] = '\0';
+            message->as.created.token = Get64(&bytes[1 + RELAY_CODE_LENGTH]);
             return IsRelayCode(message->as.created.code);
         case RELAY_MESSAGE_JOINED:
-            return size == JOINED_SIZE;
+            if (size != JOINED_SIZE) {
+                return false;
+            }
+
+            message->as.joined.token = Get64(&bytes[1]);
+            return true;
+        case RELAY_MESSAGE_RETURN:
+            if (size != RETURN_SIZE) {
+                return false;
+            }
+
+            message->as.returning.magic = Get32(&bytes[1]);
+            message->as.returning.version = bytes[5];
+            memcpy(message->as.returning.code, &bytes[6], RELAY_CODE_LENGTH);
+            message->as.returning.code[RELAY_CODE_LENGTH] = '\0';
+            message->as.returning.token = Get64(&bytes[6 + RELAY_CODE_LENGTH]);
+            return IsRelayCode(message->as.returning.code);
+        case RELAY_MESSAGE_WAITING:
+            return size == WAITING_SIZE;
         case RELAY_MESSAGE_REFUSED:
             if (size != REFUSED_SIZE) {
                 return false;

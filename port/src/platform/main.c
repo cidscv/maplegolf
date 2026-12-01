@@ -100,6 +100,18 @@ static SDL_GPUDevice *f_Device;
 static bool f_IsQuitting;
 // To start the program again once it quits, back to the main menu
 static bool f_IsRestarting;
+// Restarting, whether the game comes back to the relay's room it played in:
+// its code and this game's token
+static bool f_IsReturningToRoom;
+static char f_ReturnRoomCode[RELAY_CODE_LENGTH + 1];
+static uint64_t f_ReturnRoomToken;
+// The relay server of the online session, if it has one
+static const char *f_SessionRelay;
+// Why the online session ended, for the player, or empty
+static char f_OnlineEndText[512];
+// Whether the run has no window, as a test's, which never goes back to the
+// main menu, whether or not it keeps the game's pace
+static bool f_IsHeadless;
 static const void *f_ShownFramebuffer; // What the last retrace showed
 // The frames that the renderer draws between two of the game's, and how
 // many it shows a second
@@ -1144,6 +1156,7 @@ static void RunSettingsMenu(void) {
 }
 
 static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t romSize);
+static bool ReturnToRoomFromMenu(const Options *options, const uint8_t *rom, size_t romSize);
 static void DescribeOnlineSettings(MainMenuOnline *online);
 
 // Whether the settings menu was open at the last ServeMenuWhilePlaying
@@ -1181,7 +1194,7 @@ static void ServeMenuWhilePlaying(void) {
 // Shows the main menu, before the game starts, until the player chooses to
 // play, alone or online, or to quit; false to quit. Without ImGui, there's
 // no menu, and the game starts.
-static bool RunMainMenu(const uint8_t *rom, size_t romSize) {
+static bool RunMainMenu(Options *options, const uint8_t *rom, size_t romSize) {
     char version[96];
     MainMenuOnline online;
 
@@ -1189,6 +1202,16 @@ static bool RunMainMenu(const uint8_t *rom, size_t romSize) {
     OpenMainMenu(version);
     DescribeOnlineSettings(&online);
     SetMainMenuOnline(&online, MG64_DEFAULT_RELAY);
+    // After an online session, straight back to its room's lobby
+    if (options->returnRoomCode != NULL) {
+        if (ReturnToRoomFromMenu(options, rom, romSize)) {
+            CloseMainMenu();
+        }
+
+        options->returnRoomCode = NULL;
+        options->roomToken = 0;
+    }
+
     while (!f_IsQuitting && IsMainMenuOpen()) {
         const MainMenuChoice choice = TakeMainMenuChoice();
 
@@ -1239,9 +1262,43 @@ static bool RunMainMenu(const uint8_t *rom, size_t romSize) {
 // the new one, and ends.
 static void RestartProgram(int argc, char **argv) {
     char **arguments = MakeRestartArguments(argc, argv);
+    char token[17];
 
     if (arguments == NULL) {
         return;
+    }
+
+    // Coming back to the room, as the program starts with what it needs
+    if (f_IsReturningToRoom) {
+        const char *extra[] = {
+            "--return-room",
+            f_ReturnRoomCode,
+            "--room-token",
+            token,
+            "--relay",
+            f_SessionRelay,
+            "--online-notice",
+            f_OnlineEndText,
+        };
+        int count = 0;
+        char **all;
+
+        (void)SDL_snprintf(token, sizeof(token), "%016" SDL_PRIx64, f_ReturnRoomToken);
+        while (arguments[count] != NULL) {
+            count++;
+        }
+
+        all = SDL_malloc(sizeof(all[0]) * (size_t)(count + (int)SDL_arraysize(extra) + 1));
+        if (all != NULL) {
+            SDL_memcpy(all, arguments, sizeof(all[0]) * (size_t)count);
+            for (size_t i = 0; i < SDL_arraysize(extra); i++) {
+                all[count++] = (char *)extra[i];
+            }
+
+            all[count] = NULL;
+            SDL_free(arguments);
+            arguments = all;
+        }
     }
 
     SDL_Log("Starting the program again");
@@ -1286,6 +1343,22 @@ static bool IsMainMenuWanted(const Options *options) {
         options->renderedScreenshotPath == NULL;
 }
 
+// Waits until the time end. Online, it hears from the others meanwhile, so
+// that the host passes each player's controller on as it comes, rather
+// than at its next retrace, and each game has the others' sooner.
+static void WaitUntil(Uint64 end) {
+    Uint64 now = SDL_GetTicksNS();
+
+    while (IsNetplayActive() && now + SDL_NS_PER_MS < end) {
+        WaitForNetplay((int)((end - now) / SDL_NS_PER_MS));
+        now = SDL_GetTicksNS();
+    }
+
+    if (now < end) {
+        SDL_DelayPrecise(end - now);
+    }
+}
+
 // Shows frames at the chosen rate until the time end, the next retrace's,
 // leaving the last present's wait to the retrace
 static void PresentUntil(Uint64 end) {
@@ -1296,7 +1369,7 @@ static void PresentUntil(Uint64 end) {
     while (next + (period / 2) < end && !f_IsQuitting) {
         SDL_Event event;
 
-        SDL_DelayPrecise(next - now);
+        WaitUntil(next);
         while (SDL_PollEvent(&event)) {
             HandleEvent(&event);
         }
@@ -1316,9 +1389,12 @@ static void PresentUntil(Uint64 end) {
 SDL_COMPILE_TIME_ASSERT(netplay_port, OPTIONS_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
 SDL_COMPILE_TIME_ASSERT(netplay_players, OPTIONS_PLAYER_MAX == NET_PLAYER_MAX);
 SDL_COMPILE_TIME_ASSERT(netplay_delay, OPTIONS_INPUT_DELAY_MAX == NET_INPUT_DELAY_MAX);
+SDL_COMPILE_TIME_ASSERT(netplay_auto_delay, OPTIONS_INPUT_DELAY_AUTO == NETPLAY_INPUT_DELAY_AUTO);
 
-// How long the game waits for a player before the log says so
+// How long the game waits for a player before the log says so, and before
+// the player is told
 #define NETPLAY_WAIT_LOG_MS 500
+#define NETPLAY_WAIT_NOTICE_MS 1000
 
 // A state check sends the whole state's hash and its parts'
 SDL_COMPILE_TIME_ASSERT(netplay_hashes, 1 + STATE_PART_COUNT <= NET_STATE_HASH_MAX);
@@ -1357,17 +1433,28 @@ static void HandleGameFrameEnd(void) {
     }
 }
 
-// Tells the player why online play stopped: in a box, in a window, and in
-// the log
+// Notes why online play stopped, in the log, for the player to hear once
+// the game stops: in the room's lobby, coming back to it, or else in a box
 static void ShowOnlineProblem(const char *text) {
     SDL_Log("Online: %s", text);
-    if (f_Window != NULL) {
-        (void)SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, WINDOW_TITLE, text, f_Window);
-    }
+    SDL_strlcpy(f_OnlineEndText, text, sizeof(f_OnlineEndText));
 }
 
 // Says which parts of the state differ, as the desync's bits give them: the
 // first is the whole state's
+// A player of the session as the others know them: their name and number,
+// or their number alone
+static void DescribeNetplayPlayer(int playerIndex, char *text, size_t size) {
+    const char *name = GetNetplayPlayerName(playerIndex);
+
+    if (name[0] != '\0') {
+        (void)SDL_snprintf(text, size, "%s (player %d)", name, playerIndex + 1);
+    }
+    else {
+        (void)SDL_snprintf(text, size, "Player %d", playerIndex + 1);
+    }
+}
+
 static void ShowDesync(void) {
     char text[512];
     char parts[256] = "";
@@ -1375,8 +1462,10 @@ static void ShowDesync(void) {
     int playerIndex;
     uint16_t differences;
     int i;
+    char player[64];
 
     (void)GetNetplayDesync(&frame, &playerIndex, &differences);
+    DescribeNetplayPlayer(playerIndex, player, sizeof(player));
     for (i = 0; i < STATE_PART_COUNT; i++) {
         if (differences & (1u << (1 + i))) {
             if (parts[0] != '\0') {
@@ -1390,10 +1479,10 @@ static void ShowDesync(void) {
     (void)SDL_snprintf(
         text,
         sizeof(text),
-        "The online game went out of sync: by frame %ld, player %d's game no longer "
+        "The online game went out of sync: by frame %ld, the game of %s no longer "
         "matched the host's (%s differed). The game has stopped.",
         frame,
-        playerIndex + 1,
+        player,
         (parts[0] != '\0') ? parts : "its state"
     );
     ShowOnlineProblem(text);
@@ -1430,18 +1519,40 @@ static bool ReadNetplayPad(long frame, int port, OSContPad *pad) {
 // Holds the next retrace until every player's controller for the game's
 // next frame has come, showing the last frame meanwhile. Gives false if the
 // game has to stop: if it's told to quit, or a player it waits for has left.
+// Says over the game whom it waits for, how long it has, and how to leave
+static void ShowWaitNotice(int playerIndex, long seconds) {
+    char player[64];
+    char notice[160];
+
+    DescribeNetplayPlayer(playerIndex, player, sizeof(player));
+    (void)SDL_snprintf(
+        notice,
+        sizeof(notice),
+        "Waiting for %s... %ld s\nF1, or Back and Start, opens the menu to leave",
+        player,
+        seconds
+    );
+    SetMenuNotice(notice);
+}
+
 static bool AwaitNetplayFrame(void) {
     const long frame = CountGameFrames();
     const Uint64 presentPeriod = SDL_NS_PER_SECOND / (Uint64)SDL_max(f_PresentRate, 1);
     Uint64 start = 0;
     Uint64 lastPresent = 0;
     bool isWaitLogged = false;
+    bool isNoticeShown = false;
+    long noticeSeconds = 0;
 
     while (true) {
         Uint64 now;
 
         switch (PrepareNetplayFrame(frame, TakeLocalNetPad)) {
             case NETPLAY_FRAME_READY:
+                if (isNoticeShown) {
+                    SetMenuNotice(NULL);
+                }
+
                 if (isWaitLogged) {
                     SDL_Log(
                         "Online: went on after %" SDL_PRIu64 " ms",
@@ -1451,8 +1562,10 @@ static bool AwaitNetplayFrame(void) {
 
                 return true;
             case NETPLAY_FRAME_LOST: {
-                char text[128];
+                char text[160];
+                char player[64];
 
+                SetMenuNotice(NULL);
                 if (HasNetplayLostRelay()) {
                     SDL_strlcpy(
                         text,
@@ -1462,17 +1575,19 @@ static bool AwaitNetplayFrame(void) {
                     );
                 }
                 else {
+                    DescribeNetplayPlayer(FindMissingNetplayPlayer(frame), player, sizeof(player));
                     (void)SDL_snprintf(
                         text,
                         sizeof(text),
-                        "Player %d has left the online game, so it can't go on.",
-                        FindMissingNetplayPlayer(frame) + 1
+                        "%s has left the online game, so it can't go on.",
+                        player
                     );
                 }
                 ShowOnlineProblem(text);
                 return false;
             }
             case NETPLAY_FRAME_DESYNCED:
+                SetMenuNotice(NULL);
                 ShowDesync();
                 return false;
             case NETPLAY_FRAME_WAITING:
@@ -1493,13 +1608,31 @@ static bool AwaitNetplayFrame(void) {
             isWaitLogged = true;
         }
 
+        // A wait that the player would notice says who for, and how to
+        // leave, every second
+        if (start != 0 && now - start >= NETPLAY_WAIT_NOTICE_MS * SDL_NS_PER_MS) {
+            const long seconds = (long)((now - start) / SDL_NS_PER_SECOND);
+
+            if (!isNoticeShown || seconds != noticeSeconds) {
+                ShowWaitNotice(FindMissingNetplayPlayer(frame), seconds);
+                isNoticeShown = true;
+                noticeSeconds = seconds;
+            }
+        }
+
         if (f_Window != NULL && now - lastPresent >= presentPeriod) {
             PresentShownFrame();
             lastPresent = now;
         }
 
         WaitForNetplay(1);
-        if (PollQuitEvents()) {
+        // The settings menu works while the game waits, to leave it
+        if (!PollQuitEvents()) {
+            ServeMenuWhilePlaying();
+        }
+
+        if (f_IsQuitting) {
+            SetMenuNotice(NULL);
             return false;
         }
     }
@@ -1517,6 +1650,8 @@ static uint32_t ChecksumBuild(void) {
 SDL_COMPILE_TIME_ASSERT(menu_address, MAIN_MENU_ADDRESS_SIZE == CONFIG_ADDRESS_SIZE);
 SDL_COMPILE_TIME_ASSERT(menu_code, MAIN_MENU_CODE_SIZE == RELAY_CODE_LENGTH + 1);
 SDL_COMPILE_TIME_ASSERT(menu_players, MAIN_MENU_PLAYER_MAX == NET_PLAYER_MAX);
+SDL_COMPILE_TIME_ASSERT(menu_name, MAIN_MENU_NAME_SIZE == NET_NAME_SIZE);
+SDL_COMPILE_TIME_ASSERT(config_name, CONFIG_NAME_SIZE == NET_NAME_SIZE);
 SDL_COMPILE_TIME_ASSERT(config_delay, CONFIG_INPUT_DELAY_MAX == NET_INPUT_DELAY_MAX);
 SDL_COMPILE_TIME_ASSERT(config_port, CONFIG_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
 
@@ -1565,14 +1700,16 @@ static NetplayWaitAnswer WaitOnCommandLine(const NetplayLobby *lobby) {
 // here. A guest's own save stays as it was. Gives false if it can't, with
 // GetNetplayProblem saying why, unless the wait stopped it.
 static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
-    const bool isHost = netplay->joinAddress == NULL && netplay->roomCode == NULL;
+    // Coming back to a room, the game may be its host
+    const bool mayHost =
+        (netplay->joinAddress == NULL && netplay->roomCode == NULL) || netplay->roomToken != 0;
     size_t saveSize = 0;
     void *save = NULL;
     const uint8_t *sharedSave;
     uint32_t sharedSize;
     bool isStarted;
 
-    if (isHost) {
+    if (mayHost) {
         save = ReadSaveMemoryFile(PC_SRAM_SIZE, &saveSize);
         netplay->save = save;
         netplay->saveSize = (uint32_t)saveSize;
@@ -1586,7 +1723,8 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
         return false;
     }
 
-    if (!isHost) {
+    f_SessionRelay = netplay->relayAddress;
+    if (GetNetplayPlayerIndex() != 0) {
         SetSaveMemoryPath(NULL);
         SDL_Log("Online: playing on the host's save; this game's own save stays as it was");
     }
@@ -1614,11 +1752,33 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
         .romChecksum = ComputeRomChecksum(rom, romSize),
         .buildChecksum = ChecksumBuild(),
         .waitMs = NETPLAY_WAIT_MS,
+        .playerName = (options->playerName != NULL) ? options->playerName : f_Config.playerName,
     };
     bool isStarted;
 
-    if (!options->isHosting && options->joinAddress == NULL && options->roomCode == NULL) {
+    if (!options->isHosting &&
+        options->joinAddress == NULL &&
+        options->roomCode == NULL &&
+        options->returnRoomCode == NULL) {
         return true;
+    }
+
+    // Coming back to the room as the program restarted, which the menu does
+    // for a window
+    if (options->returnRoomCode != NULL) {
+        netplay.relayAddress =
+            (options->relayAddress != NULL) ? options->relayAddress : MG64_DEFAULT_RELAY;
+        if (!NormalizeRelayCode(options->returnRoomCode, roomCode) ||
+            netplay.relayAddress[0] == '\0') {
+            ShowOnlineStartProblem("Can't come back to the room: its code or relay is missing.");
+            return false;
+        }
+
+        netplay.roomCode = roomCode;
+        netplay.roomToken = options->roomToken;
+        if (options->onlineNotice != NULL) {
+            SDL_Log("Online: %s", options->onlineNotice);
+        }
     }
 
     if (isRelayed) {
@@ -1672,23 +1832,31 @@ static MainMenuLobby f_Lobby;
 
 static void DescribeOnlineSettings(MainMenuOnline *online) {
     SDL_zerop(online);
+    SDL_strlcpy(online->playerName, f_Config.playerName, sizeof(online->playerName));
     SDL_strlcpy(online->relayAddress, f_Config.relayAddress, sizeof(online->relayAddress));
     SDL_strlcpy(online->directAddress, f_Config.directAddress, sizeof(online->directAddress));
     online->directPort = f_Config.directPort;
+    online->isInputDelayAuto = f_Config.isInputDelayAuto;
     online->inputDelay = f_Config.inputDelay;
 }
 
 // Keeps what the Multiplayer page holds in the settings, for next time
 static void KeepOnlineSettings(const MainMenuOnline *online) {
     const int inputDelay = SDL_clamp(online->inputDelay, 0, CONFIG_INPUT_DELAY_MAX);
+    char name[NET_NAME_SIZE];
 
-    if (SDL_strcmp(online->relayAddress, f_Config.relayAddress) != 0 ||
+    // Kept as the others will see it
+    CleanNetName(online->playerName, name);
+    if (SDL_strcmp(name, f_Config.playerName) != 0 ||
+        SDL_strcmp(online->relayAddress, f_Config.relayAddress) != 0 ||
         SDL_strcmp(online->directAddress, f_Config.directAddress) != 0 ||
         online->directPort != f_Config.directPort ||
         inputDelay != f_Config.inputDelay) {
+        SDL_strlcpy(f_Config.playerName, name, sizeof(f_Config.playerName));
         SDL_strlcpy(f_Config.relayAddress, online->relayAddress, sizeof(f_Config.relayAddress));
         SDL_strlcpy(f_Config.directAddress, online->directAddress, sizeof(f_Config.directAddress));
         f_Config.directPort = online->directPort;
+        f_Config.isInputDelayAuto = online->isInputDelayAuto;
         f_Config.inputDelay = inputDelay;
         f_AreMenuSettingsChanged = true;
     }
@@ -1697,9 +1865,16 @@ static void KeepOnlineSettings(const MainMenuOnline *online) {
 // Shows the lobby while the session gathers, a frame at a time, and starts
 // or leaves it as the player chooses
 static NetplayWaitAnswer WaitInLobby(const NetplayLobby *lobby) {
+    // Coming back to a room, the relay says whether this game hosts
+    f_Lobby.isHost = lobby->isHost;
+    f_Lobby.isReturning = lobby->isReturning;
+    f_Lobby.isWaitingForHost = lobby->isWaitingForHost;
     f_Lobby.isOpen = lobby->isOpen;
     f_Lobby.playerCount = lobby->playerCount;
     f_Lobby.playerIndex = lobby->playerIndex;
+    f_Lobby.inputDelay = lobby->inputDelay;
+    SDL_memcpy(f_Lobby.roundTrips, lobby->roundTrips, sizeof(f_Lobby.roundTrips));
+    SDL_memcpy(f_Lobby.names, lobby->names, sizeof(f_Lobby.names));
     if (lobby->roomCode[0] != '\0') {
         SDL_strlcpy(f_Lobby.roomCode, lobby->roomCode, sizeof(f_Lobby.roomCode));
     }
@@ -1739,13 +1914,15 @@ static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t
     GetMainMenuOnline(&online);
     KeepOnlineSettings(&online);
     relay = (online.relayAddress[0] != '\0') ? online.relayAddress : MG64_DEFAULT_RELAY;
-    netplay.inputDelay = f_Config.inputDelay;
+    netplay.playerName = f_Config.playerName;
+    netplay.inputDelay = f_Config.isInputDelayAuto ? NETPLAY_INPUT_DELAY_AUTO : f_Config.inputDelay;
     netplay.port = (uint16_t)f_Config.directPort;
     SDL_zero(f_Lobby);
     f_Lobby.isHost = choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_HOST_DIRECT;
     f_Lobby.isRelayed =
         choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_JOIN_ROOM;
     f_Lobby.port = f_Config.directPort;
+    f_Lobby.isInputDelayAuto = f_Config.isInputDelayAuto;
     if (f_Lobby.isHost) {
         f_Lobby.playerCount = 1;
     }
@@ -1782,6 +1959,50 @@ static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t
     }
 
     // Stopped by the player, the session has no problem to tell
+    LeaveMainMenuLobby(f_IsQuitting ? NULL : GetNetplayProblem());
+    return false;
+}
+
+// After a session through a relay ended, comes back to its room, as the
+// host or a guest, as the relay says, and shows the lobby, saying why the
+// session ended, until the next starts; false, with the menu saying why,
+// if it doesn't
+static bool ReturnToRoomFromMenu(const Options *options, const uint8_t *rom, size_t romSize) {
+    char roomCode[RELAY_CODE_LENGTH + 1];
+    NetplayOptions netplay = {
+        .playerCount = NET_PLAYER_MAX,
+        .isStartChosen = true,
+        .romChecksum = ComputeRomChecksum(rom, romSize),
+        .buildChecksum = ChecksumBuild(),
+        .playerName = f_Config.playerName,
+        .inputDelay = f_Config.isInputDelayAuto ? NETPLAY_INPUT_DELAY_AUTO : f_Config.inputDelay,
+        .roomToken = options->roomToken,
+    };
+
+    netplay.relayAddress = (options->relayAddress != NULL) ? options->relayAddress :
+        (f_Config.relayAddress[0] != '\0')                 ? f_Config.relayAddress :
+                                                             MG64_DEFAULT_RELAY;
+    SDL_zero(f_Lobby);
+    f_Lobby.isRelayed = true;
+    f_Lobby.isReturning = true;
+    f_Lobby.isInputDelayAuto = f_Config.isInputDelayAuto;
+    SDL_strlcpy(f_Lobby.where, netplay.relayAddress, sizeof(f_Lobby.where));
+    if (options->onlineNotice != NULL) {
+        SDL_strlcpy(f_Lobby.notice, options->onlineNotice, sizeof(f_Lobby.notice));
+    }
+
+    if (!NormalizeRelayCode(options->returnRoomCode, roomCode) || netplay.relayAddress[0] == '\0') {
+        LeaveMainMenuLobby("Can't come back to the room: its code or relay is missing.");
+        return false;
+    }
+
+    netplay.roomCode = roomCode;
+    SDL_strlcpy(f_Lobby.roomCode, roomCode, sizeof(f_Lobby.roomCode));
+    SDL_Log("Online: coming back to room %s from the main menu", roomCode);
+    if (StartSession(&netplay, WaitInLobby)) {
+        return true;
+    }
+
     LeaveMainMenuLobby(f_IsQuitting ? NULL : GetNetplayProblem());
     return false;
 }
@@ -1846,11 +2067,42 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         }
 
         if (IsNetplayActive() && !AwaitNetplayFrame()) {
-            // Once the online game ends, a window goes back to the main
-            // menu, unless the player quit
-            if (!isLockstep && !f_IsQuitting) {
-                SDL_Log("Going back to the main menu");
+            // Once the online game ends, a window goes back to the room's
+            // lobby, through a relay, telling why; or else to the main menu,
+            // after a box says why; unless the player quit
+            // A test, headless, says how to come back, rather than restart;
+            // its log is the terminal's alone, not the log file
+            if (f_IsHeadless &&
+                f_SessionRelay != NULL &&
+                GetNetplayRoom(f_ReturnRoomCode, &f_ReturnRoomToken)) {
+                SetNetplayReturning(true);
+                SDL_Log(
+                    "Online: to come back: --return-room %s --room-token %016" SDL_PRIx64,
+                    f_ReturnRoomCode,
+                    f_ReturnRoomToken
+                );
+            }
+
+            if (!f_IsHeadless && !f_IsQuitting) {
                 f_IsRestarting = true;
+                f_IsReturningToRoom =
+                    f_SessionRelay != NULL && GetNetplayRoom(f_ReturnRoomCode, &f_ReturnRoomToken);
+                if (f_IsReturningToRoom) {
+                    SDL_Log("Going back to room %s", f_ReturnRoomCode);
+                    SetNetplayReturning(true);
+                }
+                else {
+                    if (f_Window != NULL && f_OnlineEndText[0] != '\0') {
+                        (void)SDL_ShowSimpleMessageBox(
+                            SDL_MESSAGEBOX_ERROR,
+                            WINDOW_TITLE,
+                            f_OnlineEndText,
+                            f_Window
+                        );
+                    }
+
+                    SDL_Log("Going back to the main menu");
+                }
             }
 
             break;
@@ -1883,7 +2135,7 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
         }
 
         if (now < next) {
-            SDL_DelayPrecise(next - now);
+            WaitUntil(next);
         }
         else if (now - next > period * MAX_LATE_RETRACES) {
             next = now;
@@ -2123,6 +2375,7 @@ int main(int argc, char *argv[]) {
     }
 
     LoadSettings(&options);
+    f_IsHeadless = options.isHeadless;
 
     UseSaveMemoryPath(&options);
     if (!StartRecording(options.recordingPath)) {
@@ -2193,7 +2446,7 @@ int main(int argc, char *argv[]) {
     RecordFirstPort(f_Recorder);
     f_TestDesyncFrame = options.testDesyncFrame;
     osPcSetGameFrameHook(HandleGameFrameEnd);
-    if (IsMainMenuWanted(&options) && !RunMainMenu(rom, romSize)) {
+    if (IsMainMenuWanted(&options) && !RunMainMenu(&options, rom, romSize)) {
         (void)ShutDown(NULL, NULL, -1);
         FreeInputScript(script);
         SDL_free(rom);
@@ -2215,7 +2468,11 @@ int main(int argc, char *argv[]) {
     FillGameRomArrays();
     PcInitOs();
     PcBootNuSystem();
-    frames = RunRetraces(options.frameLimit, options.gameFrameLimit, options.isHeadless);
+    frames = RunRetraces(
+        options.frameLimit,
+        options.gameFrameLimit,
+        options.isHeadless && !options.isRealTime
+    );
     gameFrames = CountGameFrames();
     isFinished = HasRunReachedLimit(&options, frames, gameFrames);
     if (!isFinished) {

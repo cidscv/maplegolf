@@ -39,6 +39,8 @@
 #define CONFIG_WINDOW_POSITION_LIMIT 65536
 // Room for an online address, name:port, and its NUL
 #define CONFIG_ADDRESS_SIZE 256
+// Room for the name that a player goes by online, and its NUL
+#define CONFIG_NAME_SIZE 17
 #define CONFIG_DEFAULT_PORT 27064
 #define CONFIG_DEFAULT_INPUT_DELAY 3
 #define CONFIG_INPUT_DELAY_MAX 30
@@ -102,9 +104,11 @@ typedef struct Config {
     int volume; // From 0 to CONFIG_VOLUME_MAX
     // Online: the relay server, empty for the build's own; the address last
     // joined straight; the port to host on straight; and the input delay
+    char playerName[CONFIG_NAME_SIZE]; // Empty for none
     char relayAddress[CONFIG_ADDRESS_SIZE];
     char directAddress[CONFIG_ADDRESS_SIZE];
     int directPort;
+    bool isInputDelayAuto; // Whether a host chooses it from the round trips
     int inputDelay;
     PadBindings bindings;
 } Config;

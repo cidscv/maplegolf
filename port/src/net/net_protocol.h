@@ -3,14 +3,19 @@
  * fixed fields, in little-endian order. Through a relay server, they go
  * inside the relay's own messages (see relay_protocol.h), unread.
  *
- * A player joining says hello, with checksums of their ROM and their build;
+ * A player joining says hello, with checksums of their ROM and their build,
+ * and the name they go by;
  * the host tells everyone waiting who's there as players come and go, and
  * once it chooses to start, sends its save and starts the session, telling
- * each player their number. From then on, each player sends their
- * controller for each of the game's frames, and the host passes every
- * player's on to the others. Every so often, each player sends hashes of
+ * each player their number. While they wait, each guest tells the host its
+ * round trip to the relay or the host, which the host passes on, and from
+ * which it can choose the input delay. From then on, each player sends their
+ * controller for each of the game's frames, reliably, and with it, at once
+ * but perhaps lost, its last few frames' again, so that one lost packet
+ * doesn't hold the others up while it's resent. The host passes every
+ * player's on to the others, unless a relay does. Every so often, each player sends hashes of
  * the game's state at a frame, and the host, if they differ, tells everyone
- * that the games have gone their separate ways.
+ * that the games have gone their separate ways, or who has left.
  */
 
 #ifndef NET_PROTOCOL_H
@@ -23,13 +28,23 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 3
+#define NET_PROTOCOL_VERSION 4
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
 #define NET_INPUT_DELAY_MAX 30
 // The most bytes of save that the host sends
 #define NET_SAVE_SIZE_MAX 0x8000
+// The most bytes of a player's name, which are printable ASCII, and its
+// room with a NUL
+#define NET_NAME_MAX 16
+#define NET_NAME_SIZE (NET_NAME_MAX + 1)
+
+// A round trip that isn't known, in a LOBBY message
+#define NET_ROUND_TRIP_UNKNOWN 0xFFFF
+
+// The most frames of one player's controller in an INPUTS message
+#define NET_INPUT_BATCH_MAX 8
 // The most hashes in a state message: the whole state's and its parts'
 #define NET_STATE_HASH_MAX 9
 
@@ -42,6 +57,9 @@ typedef enum NetMessageType {
     NET_MESSAGE_STATE = 6,
     NET_MESSAGE_DESYNC = 7,
     NET_MESSAGE_LOBBY = 8,
+    NET_MESSAGE_INPUTS = 9,
+    NET_MESSAGE_PING = 10,
+    NET_MESSAGE_LEFT = 11,
 } NetMessageType;
 
 typedef enum NetRefusal {
@@ -68,6 +86,7 @@ typedef struct NetMessage {
             uint16_t version;
             uint32_t romChecksum;
             uint32_t buildChecksum;
+            char name[NET_NAME_SIZE]; // Empty for none
         } hello;
 
         struct {
@@ -105,15 +124,38 @@ typedef struct NetMessage {
         } desync;
 
         struct {
+            uint8_t playerIndex;
+            uint32_t firstFrame;
+            uint8_t count; // 1 to NET_INPUT_BATCH_MAX
+            NetPad pads[NET_INPUT_BATCH_MAX]; // For firstFrame and those after
+        } inputs;
+
+        struct {
             uint8_t playerIndex; // The receiver's place while waiting
             uint8_t playerCount; // Players waiting, the host included
+            uint8_t inputDelay; // That the session would start with now
+            // Each player's round trip to the hub, the relay or the host, in
+            // milliseconds, or NET_ROUND_TRIP_UNKNOWN
+            uint16_t roundTrips[NET_PLAYER_MAX];
+            char names[NET_PLAYER_MAX][NET_NAME_SIZE]; // Empty for none
         } lobby;
+
+        struct {
+            uint8_t playerIndex; // From the host: who has left the session
+        } left;
+
+        struct {
+            // From a guest while waiting: its round trip to the hub, and the
+            // round trip's variance, in milliseconds
+            uint16_t roundTrip;
+            uint16_t variance;
+        } ping;
     } as;
 } NetMessage;
 
 // The most bytes that a message takes, but for a save, which takes its
 // bytes more
-#define NET_MESSAGE_SIZE_MAX 80
+#define NET_MESSAGE_SIZE_MAX 96
 #define NET_SAVE_MESSAGE_SIZE_MAX (5 + NET_SAVE_SIZE_MAX)
 
 // Writes the message into bytes, which hold NET_MESSAGE_SIZE_MAX, or
@@ -123,6 +165,15 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes);
 // Reads a message, and gives false if the bytes aren't one. A save's bytes
 // stay in bytes.
 bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message);
+
+// Makes a name fit to send: printable ASCII, other characters becoming
+// '?', without spaces at its ends, and cut to NET_NAME_MAX bytes
+void CleanNetName(const char *name, char clean[NET_NAME_SIZE]);
+
+// The input delay, in frames, that covers the slowest trip between two of
+// the players, each with their round trip to the hub, the relay or the
+// host (the host's own 0, straight), and its variance, in milliseconds
+int ChooseInputDelay(const int *roundTrips, const int *variances, int playerCount);
 
 // Why a host refused, for a log
 const char *DescribeNetRefusal(uint8_t reason);

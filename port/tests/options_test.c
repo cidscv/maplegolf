@@ -83,7 +83,9 @@ static void TestSwitchesSetTheirFields(void) {
 
     EXPECT(PARSE(&options, "--headless"));
     EXPECT(options.isHeadless && !options.isFullscreen && !options.isGpuDebug);
-    EXPECT(!options.isVersionShown);
+    EXPECT(!options.isVersionShown && !options.isRealTime);
+    EXPECT(PARSE(&options, "--headless", "--real-time"));
+    EXPECT(options.isHeadless && options.isRealTime);
     EXPECT(PARSE(&options, "--fullscreen"));
     EXPECT(!options.isHeadless && options.isFullscreen && !options.isGpuDebug);
     EXPECT(PARSE(&options, "--gpu-debug"));
@@ -119,6 +121,48 @@ static void TestResolutionIsWithinItsLimits(void) {
 }
 
 // Both counts of frames start at 1, each going to its own field
+// The input delay is a count of frames, from 0, or auto
+static void TestInputDelay(void) {
+    Options options;
+
+    EXPECT(PARSE(&options, "--host", "27064") && options.inputDelay == OPTIONS_DEFAULT_INPUT_DELAY);
+    EXPECT(PARSE(&options, "--input-delay", "0") && options.inputDelay == 0);
+    EXPECT(PARSE(&options, "--input-delay", "30") && options.inputDelay == 30);
+    EXPECT(
+        PARSE(&options, "--input-delay", "auto") && options.inputDelay == OPTIONS_INPUT_DELAY_AUTO
+    );
+    EXPECT(!PARSE(&options, "--input-delay", "31"));
+    EXPECT(!PARSE(&options, "--input-delay", "-1"));
+    EXPECT(!PARSE(&options, "--input-delay", "Auto"));
+}
+
+// The name to go by online is taken as typed; the game cleans it
+static void TestPlayerName(void) {
+    Options options;
+
+    EXPECT(PARSE(&options, "--host-room") && options.playerName == NULL);
+    EXPECT(PARSE(&options, "--name", "Ann Lee") && SDL_strcmp(options.playerName, "Ann Lee") == 0);
+    EXPECT(!PARSE(&options, "--name"));
+}
+
+// Coming back to a room takes its code and a token, together
+static void TestReturnRoom(void) {
+    Options options;
+
+    EXPECT(PARSE(&options, "--return-room", "BCDFG", "--room-token", "00ff00ff00ff00ff"));
+    EXPECT(SDL_strcmp(options.returnRoomCode, "BCDFG") == 0);
+    EXPECT(options.roomToken == 0x00ff00ff00ff00ffull);
+    EXPECT(!PARSE(&options, "--return-room", "BCDFG"));
+    EXPECT(!PARSE(&options, "--room-token", "1"));
+    EXPECT(!PARSE(&options, "--return-room", "BCDFG", "--room-token", "0"));
+    EXPECT(!PARSE(&options, "--return-room", "BCDFG", "--room-token", "xyz"));
+    EXPECT(!PARSE(&options, "--return-room", "BCDFG", "--room-token", "1", "--host-room"));
+    EXPECT(
+        PARSE(&options, "--online-notice", "Bo left.") &&
+        SDL_strcmp(options.onlineNotice, "Bo left.") == 0
+    );
+}
+
 static void TestFrameCountsStartAtOne(void) {
     Options options;
 
@@ -213,11 +257,35 @@ static void TestEitherLimitEndsRun(void) {
 // Starting again keeps the program, its settings and its ROM, and drops
 // what plays a game at once, with each option's value
 static void TestRestartDropsWhatPlaysAtOnce(void) {
-    char *argv[] = {"./mariogolf64", "--config", "my.ini", "--host-room", "--players", "3",
-        "--relay", "relay.example.com", "--input-script", "a.txt", "--frames", "60",
-        "--fullscreen", "--join-room", "BCDFG", "--headless", "rom.z64"};
-    const char *expected[] = {"./mariogolf64", "--config", "my.ini", "--relay",
-        "relay.example.com", "--fullscreen", "rom.z64", NULL};
+    char *argv[] = {
+        "./mariogolf64",
+        "--config",
+        "my.ini",
+        "--host-room",
+        "--players",
+        "3",
+        "--relay",
+        "relay.example.com",
+        "--input-script",
+        "a.txt",
+        "--frames",
+        "60",
+        "--fullscreen",
+        "--join-room",
+        "BCDFG",
+        "--headless",
+        "rom.z64"
+    };
+    const char *expected[] = {
+        "./mariogolf64",
+        "--config",
+        "my.ini",
+        "--relay",
+        "relay.example.com",
+        "--fullscreen",
+        "rom.z64",
+        NULL
+    };
     char **arguments = MakeRestartArguments((int)SDL_arraysize(argv), argv);
     size_t i;
 
@@ -227,14 +295,21 @@ static void TestRestartDropsWhatPlaysAtOnce(void) {
     }
 
     for (i = 0; i < SDL_arraysize(expected); i++) {
-        EXPECT((arguments[i] == NULL && expected[i] == NULL) ||
-            (arguments[i] != NULL && expected[i] != NULL && SDL_strcmp(arguments[i], expected[i]) == 0));
+        EXPECT(
+            (arguments[i] == NULL && expected[i] == NULL) ||
+            (arguments[i] != NULL &&
+                expected[i] != NULL &&
+                SDL_strcmp(arguments[i], expected[i]) == 0)
+        );
     }
 
     SDL_free(arguments);
 }
 
 int main(void) {
+    TestInputDelay();
+    TestPlayerName();
+    TestReturnRoom();
     TestNoOptionsLeavesAllUnset();
     TestPathsGoToTheirFields();
     TestSwitchesSetTheirFields();

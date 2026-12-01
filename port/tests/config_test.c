@@ -51,9 +51,11 @@ static bool IsSameConfig(const Config *a, const Config *b) {
         a->windowY == b->windowY &&
         a->pausesWhenUnfocused == b->pausesWhenUnfocused &&
         a->volume == b->volume &&
+        SDL_strcmp(a->playerName, b->playerName) == 0 &&
         SDL_strcmp(a->relayAddress, b->relayAddress) == 0 &&
         SDL_strcmp(a->directAddress, b->directAddress) == 0 &&
         a->directPort == b->directPort &&
+        a->isInputDelayAuto == b->isInputDelayAuto &&
         a->inputDelay == b->inputDelay &&
         SDL_memcmp(&a->bindings, &b->bindings, sizeof(a->bindings)) == 0;
 }
@@ -92,7 +94,7 @@ static void TestDefaults(void) {
     EXPECT(config.volume == 100);
     EXPECT(config.relayAddress[0] == '\0' && config.directAddress[0] == '\0');
     EXPECT(config.directPort == 27064);
-    EXPECT(config.inputDelay == 3);
+    EXPECT(config.isInputDelayAuto && config.inputDelay == 3);
     EXPECT(SDL_memcmp(&config.bindings, &bindings, sizeof(bindings)) == 0);
 }
 
@@ -146,9 +148,11 @@ static void TestEverySettingReadsBack(void) {
     written.windowY = CONFIG_WINDOW_POSITION_LIMIT;
     written.pausesWhenUnfocused = false;
     written.volume = 0;
+    SDL_strlcpy(written.playerName, "Sixteen letters!", sizeof(written.playerName));
     SDL_strlcpy(written.relayAddress, "relay.example.com:4000", sizeof(written.relayAddress));
     SDL_strlcpy(written.directAddress, "[::1]:27065", sizeof(written.directAddress));
     written.directPort = 65535;
+    written.isInputDelayAuto = false;
     written.inputDelay = CONFIG_INPUT_DELAY_MAX;
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {
         ClearPadSources(&written.bindings, (PadControl)control);

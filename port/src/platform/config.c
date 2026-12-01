@@ -216,6 +216,14 @@ static const Setting f_Settings[] = {
         "place it"},
     {"audio", "volume", SETTING_INT, FIELD(volume), 0, CONFIG_VOLUME_MAX, "From 0, silent, to 100"},
     {"online",
+        "name",
+        SETTING_TEXT,
+        FIELD(playerName),
+        0,
+        CONFIG_NAME_SIZE,
+        "The name that the other players see, up to 16 letters, digits and\n"
+        "punctuation; empty for your player number"},
+    {"online",
         "relay",
         SETTING_TEXT,
         FIELD(relayAddress),
@@ -237,6 +245,14 @@ static const Setting f_Settings[] = {
         1,
         65535,
         "The UDP port that a host listens on when the others join it straight"},
+    {"online",
+        "auto_input_delay",
+        SETTING_BOOL,
+        FIELD(isInputDelayAuto),
+        0,
+        0,
+        "For a host: whether to choose the input delay from the players' round\n"
+        "trips, as the game starts, rather than take input_delay"},
     {"online",
         "input_delay",
         SETTING_INT,
@@ -323,6 +339,7 @@ void SetDefaultConfig(Config *config) {
     config->pausesWhenUnfocused = true;
     config->volume = CONFIG_VOLUME_MAX;
     config->directPort = CONFIG_DEFAULT_PORT;
+    config->isInputDelayAuto = true;
     config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
     SetDefaultPadBindings(&config->bindings);
 }

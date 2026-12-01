@@ -17,6 +17,8 @@ typedef enum LinkMode {
     LINK_MODE_DIRECT_GUEST,
     LINK_MODE_RELAY_HOST,
     LINK_MODE_RELAY_GUEST,
+    // Coming back to a relay's room, as its host or a guest, as it says
+    LINK_MODE_RELAY_RETURNING,
 } LinkMode;
 
 static bool f_IsStarted;
@@ -26,6 +28,10 @@ static ENetHost *f_Host;
 static ENetPeer *f_Peers[NET_LINK_MAX];
 // Through a relay: the relay, and which links are up
 static ENetPeer *f_Relay;
+// The token that brings this game back to the relay's room, or 0
+static uint64_t f_RoomToken;
+// Whether this game is coming back to the relay's room, as it leaves
+static bool f_IsReturning;
 static bool f_IsUp[NET_LINK_MAX];
 // Links that this game closed, whose messages it no longer hears
 static bool f_IsClosing[NET_LINK_MAX];
@@ -36,7 +42,14 @@ static int f_QueueStart;
 static int f_QueueCount;
 
 static bool IsRelay(void) {
-    return f_Mode == LINK_MODE_RELAY_HOST || f_Mode == LINK_MODE_RELAY_GUEST;
+    return f_Mode == LINK_MODE_RELAY_HOST ||
+        f_Mode == LINK_MODE_RELAY_GUEST ||
+        f_Mode == LINK_MODE_RELAY_RETURNING;
+}
+
+// Whether link 0 is to the host, through the relay, or will be
+static bool IsRelayGuest(void) {
+    return f_Mode == LINK_MODE_RELAY_GUEST || f_Mode == LINK_MODE_RELAY_RETURNING;
 }
 
 static void Queue(NetLinkEventType type, int link) {
@@ -62,6 +75,16 @@ static bool Unqueue(NetLinkEvent *event) {
     f_QueueStart = (f_QueueStart + 1) % QUEUE_MAX;
     f_QueueCount--;
     return true;
+}
+
+// A connection that answers nothing for this long, at the least and the
+// most, as ENet judges by its round trip, is gone: a player whose game or
+// network died is let go in seconds, rather than ENet's half a minute
+#define PEER_TIMEOUT_MIN_MS 5000
+#define PEER_TIMEOUT_MAX_MS 10000
+
+static void SetPeerTimeout(ENetPeer *peer) {
+    enet_peer_timeout(peer, 0, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS);
 }
 
 static bool IsLink(int link) {
@@ -136,6 +159,7 @@ static bool TakeDirectEvent(ENetEvent *network, NetLinkEvent *event) {
     SDL_zerop(event);
     switch (network->type) {
         case ENET_EVENT_TYPE_CONNECT:
+            SetPeerTimeout(network->peer);
             if (f_Mode == LINK_MODE_DIRECT_HOST) {
                 // A guest takes the first free link from 1, of which there
                 // are as many as the host has peers
@@ -192,7 +216,12 @@ static bool TakeDirectEvent(ENetEvent *network, NetLinkEvent *event) {
 
 // --- Through a relay ---
 
-static void SendToRelay(const RelayMessage *message) {
+static enet_uint32 PacketFlagsOf(NetLinkDelivery delivery) {
+    return (delivery == NET_LINK_RELIABLE) ? ENET_PACKET_FLAG_RELIABLE :
+                                             ENET_PACKET_FLAG_UNSEQUENCED;
+}
+
+static void SendToRelayAs(const RelayMessage *message, NetLinkDelivery delivery) {
     static uint8_t bytes[RELAY_MESSAGE_SIZE_MAX];
     const size_t size = EncodeRelayMessage(message, bytes);
     ENetPacket *packet;
@@ -201,10 +230,14 @@ static void SendToRelay(const RelayMessage *message) {
         return;
     }
 
-    packet = enet_packet_create(bytes, size, ENET_PACKET_FLAG_RELIABLE);
+    packet = enet_packet_create(bytes, size, PacketFlagsOf(delivery));
     if (packet != NULL && enet_peer_send(f_Relay, 0, packet) != 0) {
         enet_packet_destroy(packet);
     }
+}
+
+static void SendToRelay(const RelayMessage *message) {
+    SendToRelayAs(message, NET_LINK_RELIABLE);
 }
 
 bool OpenRelayRoom(const char *relayName, uint16_t relayPort) {
@@ -214,6 +247,30 @@ bool OpenRelayRoom(const char *relayName, uint16_t relayPort) {
     f_Request.as.create.magic = RELAY_MAGIC;
     f_Request.as.create.version = RELAY_PROTOCOL_VERSION;
     return Connect(relayName, relayPort, &f_Relay);
+}
+
+bool ReturnToRelayRoom(
+    const char *relayName,
+    uint16_t relayPort,
+    const char *code,
+    uint64_t token
+) {
+    f_Mode = LINK_MODE_RELAY_RETURNING;
+    SDL_zero(f_Request);
+    f_Request.type = RELAY_MESSAGE_RETURN;
+    f_Request.as.returning.magic = RELAY_MAGIC;
+    f_Request.as.returning.version = RELAY_PROTOCOL_VERSION;
+    SDL_strlcpy(f_Request.as.returning.code, code, sizeof(f_Request.as.returning.code));
+    f_Request.as.returning.token = token;
+    return IsRelayCode(code) && Connect(relayName, relayPort, &f_Relay);
+}
+
+uint64_t GetRelayRoomToken(void) {
+    return f_RoomToken;
+}
+
+void SetNetLinksReturning(bool isReturning) {
+    f_IsReturning = isReturning;
 }
 
 bool JoinRelayRoom(const char *relayName, uint16_t relayPort, const char *code) {
@@ -261,15 +318,27 @@ static bool TakeRelayMessage(ENetPacket *packet, NetLinkEvent *event) {
 
     switch (message.type) {
         case RELAY_MESSAGE_CREATED:
-            if (f_Mode != LINK_MODE_RELAY_HOST) {
+            if (f_Mode != LINK_MODE_RELAY_HOST && f_Mode != LINK_MODE_RELAY_RETURNING) {
                 return false;
             }
 
+            // A game coming back may be given the host's place
+            f_Mode = LINK_MODE_RELAY_HOST;
+            f_RoomToken = message.as.created.token;
             event->type = NET_LINK_ROOM_OPENED;
             SDL_strlcpy(event->code, message.as.created.code, sizeof(event->code));
             return true;
         case RELAY_MESSAGE_JOINED:
-            return f_Mode == LINK_MODE_RELAY_GUEST && OpenRelayLink(0, event);
+            if (!IsRelayGuest()) {
+                return false;
+            }
+
+            f_Mode = LINK_MODE_RELAY_GUEST;
+            f_RoomToken = message.as.joined.token;
+            return OpenRelayLink(0, event);
+        case RELAY_MESSAGE_WAITING:
+            event->type = NET_LINK_HOST_AWAY;
+            return true;
         case RELAY_MESSAGE_REFUSED:
             event->type = NET_LINK_REFUSED;
             event->refusal = message.as.refused.reason;
@@ -294,6 +363,7 @@ static bool TakeRelayMessage(ENetPacket *packet, NetLinkEvent *event) {
             return true;
         case RELAY_MESSAGE_CREATE:
         case RELAY_MESSAGE_JOIN:
+        case RELAY_MESSAGE_RETURN:
         case RELAY_MESSAGE_KICK:
             break;
     }
@@ -315,6 +385,7 @@ static bool TakeRelayEvent(ENetEvent *network, NetLinkEvent *event) {
 
     switch (network->type) {
         case ENET_EVENT_TYPE_CONNECT:
+            SetPeerTimeout(network->peer);
             SendToRelay(&f_Request);
             return false;
         case ENET_EVENT_TYPE_RECEIVE:
@@ -333,13 +404,17 @@ static bool TakeRelayEvent(ENetEvent *network, NetLinkEvent *event) {
             // host closed the room, the relay itself is gone.
             f_Relay = NULL;
             for (link = 0; link < NET_LINK_MAX; link++) {
-                if (f_IsUp[link] || (link == 0 && f_Mode == LINK_MODE_RELAY_GUEST)) {
+                if (f_IsUp[link] || (link == 0 && IsRelayGuest())) {
                     f_IsUp[link] = false;
                     Queue(NET_LINK_CLOSED, link);
                 }
             }
 
-            if (f_Mode == LINK_MODE_RELAY_HOST || network->data != RELAY_GOODBYE_ROOM_CLOSED) {
+            // A room closed, or held for its host to come back, isn't the
+            // relay gone
+            if (f_Mode == LINK_MODE_RELAY_HOST ||
+                (network->data != RELAY_GOODBYE_ROOM_CLOSED &&
+                    network->data != RELAY_GOODBYE_ROOM_HELD)) {
                 Queue(NET_LINK_RELAY_LOST, -1);
             }
 
@@ -384,7 +459,41 @@ bool PollNetLinks(int timeoutMs, NetLinkEvent *event) {
     }
 }
 
-void SendOverNetLink(int link, const uint8_t *bytes, size_t size) {
+void SendToEveryNetLink(const uint8_t *bytes, size_t size, NetLinkDelivery delivery) {
+    RelayMessage message = {.type = RELAY_MESSAGE_DATA};
+
+    if (f_Mode != LINK_MODE_RELAY_GUEST) {
+        SendOverNetLink(0, bytes, size, delivery);
+        return;
+    }
+
+    if (!f_IsUp[0] || f_IsClosing[0]) {
+        return;
+    }
+
+    message.as.data.place = RELAY_PLACE_EVERYONE;
+    message.as.data.bytes = bytes;
+    message.as.data.size = size;
+    SendToRelayAs(&message, delivery);
+}
+
+bool GetNetLinkRoundTrip(int link, int *roundTripMs, int *varianceMs) {
+    const ENetPeer *peer = IsRelay() ? f_Relay : (IsLink(link) ? f_Peers[link] : NULL);
+
+    if (peer == NULL || peer->state != ENET_PEER_STATE_CONNECTED) {
+        return false;
+    }
+
+    *roundTripMs = (int)peer->roundTripTime;
+    *varianceMs = (int)peer->roundTripTimeVariance;
+    return true;
+}
+
+bool DoNetLinksReachEveryone(void) {
+    return IsRelay();
+}
+
+void SendOverNetLink(int link, const uint8_t *bytes, size_t size, NetLinkDelivery delivery) {
     ENetPacket *packet;
 
     if (!IsLink(link) || f_IsClosing[link]) {
@@ -401,7 +510,7 @@ void SendOverNetLink(int link, const uint8_t *bytes, size_t size) {
         message.as.data.place = (uint8_t)((f_Mode == LINK_MODE_RELAY_HOST) ? link : 0);
         message.as.data.bytes = bytes;
         message.as.data.size = size;
-        SendToRelay(&message);
+        SendToRelayAs(&message, delivery);
         return;
     }
 
@@ -409,7 +518,7 @@ void SendOverNetLink(int link, const uint8_t *bytes, size_t size) {
         return;
     }
 
-    packet = enet_packet_create(bytes, size, ENET_PACKET_FLAG_RELIABLE);
+    packet = enet_packet_create(bytes, size, PacketFlagsOf(delivery));
     if (packet != NULL && enet_peer_send(f_Peers[link], 0, packet) != 0) {
         enet_packet_destroy(packet);
     }
@@ -475,8 +584,9 @@ void StopNetLinks(void) {
         const Uint64 deadline = SDL_GetTicks() + CLOSE_TIMEOUT_MS;
         int link;
 
+        // A host coming back keeps its place in the room
         if (f_Relay != NULL) {
-            enet_peer_disconnect_later(f_Relay, 0);
+            enet_peer_disconnect_later(f_Relay, f_IsReturning ? RELAY_GOODBYE_RETURNING : 0);
         }
 
         for (link = 0; link < NET_LINK_MAX; link++) {
@@ -519,6 +629,8 @@ void StopNetLinks(void) {
 
     f_Mode = LINK_MODE_NONE;
     f_Relay = NULL;
+    f_RoomToken = 0;
+    f_IsReturning = false;
     SDL_zeroa(f_Peers);
     SDL_zeroa(f_IsUp);
     SDL_zeroa(f_IsClosing);
