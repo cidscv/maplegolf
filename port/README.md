@@ -16,7 +16,7 @@ it starts.
 
 ## Build the port
 
-Your system's [build guide](../README.md#get-started) lists the packages
+Your system's [build guide](../docs/decompilation.md#get-started) lists the packages
 that the port needs and builds the default preset. In short, on Linux:
 
 ```sh

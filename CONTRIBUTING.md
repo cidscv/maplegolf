@@ -2,7 +2,7 @@
 
 This guide describes how to change the code, check your change, and write
 the commit that holds it. It assumes that you can already build the
-matching ROM, as your [build guide](README.md#get-started) describes.
+matching ROM, as your [build guide](docs/decompilation.md#get-started) describes.
 
 ## Ground rules
 

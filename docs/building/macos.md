@@ -34,7 +34,7 @@ macOS comes with GNU Make 3.81, which is too old for the build. Homebrew's
 1.  Clone the repository:
 
     ```sh
-    git clone https://github.com/monde-lointain/mariogolf64.git
+    git clone https://github.com/cidscv/maplegolf.git mariogolf64
     cd mariogolf64
     ```
 

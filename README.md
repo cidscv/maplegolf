@@ -1,181 +1,109 @@
-# Mario Golf 64 decompilation
+# Mario Golf 64 PC port
 
-This project is a matching decompilation of *Mario Golf* for the Nintendo 64,
-North American release. The game's code is C source that compiles back to
-the original code, byte for byte. The same source also builds a native PC
-port for Linux, Windows, macOS, and Android.
+A native port of *Mario Golf* for the Nintendo 64 to Linux and Windows, with
+widescreen, high resolutions and frame rates, and online play.
 
-To build anything that runs, you need your own copy of the ROM:
+**You need your own copy of the game.** This repository and its releases hold
+none of the game's pictures, sounds or music: the port reads them from your
+ROM of the North American release, and doesn't start without it.
 
 | File             | SHA-1                                      |
 |------------------|--------------------------------------------|
 | `baserom.us.z64` | `e2c4e7a905b29529b49a1619a401fe699224829b` |
 
-![A map of the code by source file, with every box green: 100% matched, 2,040 of 2,040 functions](docs/images/progress-map.svg)
+## Features
 
-![A chart of the matched code, which rises from 0% on October 21, 2026 to 100% on November 14, 2026](docs/images/progress-history.svg)
+- **Video:** up to 8K, widescreen to 21:9 and beyond, and smooth motion at up
+  to 360 frames a second. The game itself still runs at its own 30.
+- **Online play** for up to 4 players, through a relay server by a room's
+  code, with no port to forward, or straight to the host.
+- **Controls:** keyboard and controllers, all of them rebindable, and a
+  settings menu that applies changes as you play.
+- **Enhancements**, all off until you turn them on: always night, clear
+  skies, easy shots, tap-ins, skipping the ball's flight, and a finer grain
+  on the ground.
+- **The Game Boy Color golfers**, Kid, Sherry, Azalea and Joe, on the
+  character select, with a character creator to change them.
 
-## AI disclosure
+## Play
 
-AI was heavily used for matching in this project. Human guidance was
-consistently provided to enforce a consistent style and ensure that the
-decompiled code was readable and natural looking.
+### Windows
 
-## What you can build
+1. Download `mariogolf64-windows-VERSION.zip` from the
+   [latest release](https://github.com/cidscv/maplegolf/releases/latest).
+1. Unzip it anywhere and start `mariogolf64.exe`.
+1. Choose your ROM when it asks. It keeps a copy, so it asks only once.
 
-From the one source tree, you can build the following:
+It needs a graphics driver with Vulkan. The zip's `README.txt` has the rest.
 
-- **The matching ROM.** KMC GCC 2.7.2, the compiler that the game shipped
-  with, builds `build/mariogolf64.z64`, which is identical to the original.
-  The build checks this every time.
-- **A modern ROM.** A current GCC from libdragon builds
-  `build/modern/mariogolf64.z64`, which plays the same game on the console
-  and in emulators. Its code is optimized across each segment's files.
-- **A mod.** A mod is a folder of its own, outside this repository, that
-  holds only the files that it changes. See [Mods](docs/mods.md).
-- **The PC port.** A native program that reads the game's data from your
-  ROM when it starts. See [`port/README.md`](port/README.md).
+#### If Windows warns you
 
-## Get started
+The program isn't signed, as a certificate costs money, so Windows may say
+"Windows protected your PC" or "Unknown publisher". That means that Windows
+doesn't know the file, not that it found something in it. Only go on with a
+file from this repository's releases page:
 
-Follow the guide for your system. Each one takes you from a fresh install to
-a matching ROM, and then to the PC port:
+1. Check that it's the file that the release holds. In PowerShell, where you
+   downloaded it, run this, and compare the result with the zip's line in
+   the release's `SHA256SUMS.txt`:
 
-- [Ubuntu](docs/building/ubuntu.md)
-- [Fedora](docs/building/fedora.md)
-- [Arch Linux](docs/building/arch.md)
-- [macOS](docs/building/macos.md)
-- [Windows, with WSL](docs/building/windows-wsl.md)
+   ```powershell
+   Get-FileHash .\mariogolf64-windows-VERSION.zip
+   ```
 
-In short, once the packages that your guide lists are installed, these
-commands build and check the matching ROM:
+   Capital letters or not makes no difference. If they differ, delete the
+   file. A match shows that the download is whole and is the release's; it
+   doesn't show that the release itself is safe, for which you can read the
+   source, or build it yourself.
+1. In Windows' warning, choose **More info**, then **Run anyway**.
+
+If your antivirus names a particular threat, don't run it, and please open
+an issue.
+
+### Linux
+
+Build it from source, below.
+
+## Build
+
+On Linux, once the packages that your system's
+[build guide](docs/decompilation.md#get-started) lists are installed:
 
 ```sh
-git clone https://github.com/monde-lointain/mariogolf64.git
+git clone https://github.com/cidscv/maplegolf.git mariogolf64
 cd mariogolf64
-cp /path/to/your/rom.z64 baserom.us.z64
-make setup
-make -j"$(nproc)"
+cmake --workflow --preset linux
+build/pc/linux/port/src/mariogolf64 /path/to/baserom.us.z64
 ```
 
-`make setup` downloads KMC GCC, creates a Python environment in `.venv`, and
-extracts the game's assets from your ROM into `assets/`. You run it once. The
-last line of a successful build is `build/mariogolf64.z64: OK`.
+[`port/README.md`](port/README.md) has the rest: the Windows, macOS and
+Android builds, the settings, online play, and how the port works. This fork
+develops and tests Linux and Windows; the others come from upstream and
+aren't tested here.
 
-To see every goal and setting, run `make help`.
+## More
 
-## How the build works
+- [PC port guide](port/README.md)
+- [Run a relay server](port/relay/README.md)
+- [The decompilation](docs/decompilation.md), which the port is built from
+- [Mods](docs/mods.md)
+- [Contributing](CONTRIBUTING.md)
 
-The build has two halves that share the game's source:
+## Credits
 
-- **GNU Make builds the ROMs.** The `Makefile` compiles the game with KMC GCC,
-  or with modern GCC when you set `MODERN=1`. It links the code with the
-  linker scripts that `tools/layout.py` writes from `layout.txt`, and then
-  inserts the assets that `make setup` extracted.
-- **CMake builds the PC port.** `CMakeLists.txt` and `CMakePresets.json`
-  build the game's code natively, with the port's own versions of the
-  N64 libraries in `port/`.
+This is a fork of
+[monde-lointain/mariogolf64](https://github.com/monde-lointain/mariogolf64),
+the matching decompilation of *Mario Golf*, and the PC port that it already
+held. Without that work there would be nothing here. This fork adds to the
+port, among other things, widescreen, smooth motion, the menus, online play
+and the enhancements above.
 
-The matching ROM depends on details that the C source can't show, such as
-the order of the files in each segment. `layout.txt` records that order, so
-the source and `layout.txt` together describe the whole ROM.
-
-### Build settings
-
-You pass settings to `make` on the command line, for example
-`make MODERN=1`:
-
-| Setting          | Effect                                                                                                                                        |
-|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| `NON_MATCHING=1` | Builds `build/nonmatching/mariogolf64.z64` with KMC GCC, without the original's undefined behavior, in a layout that lets code and data move. |
-| `MODERN=1`       | Builds with libdragon's GCC, which `N64_INST` names. The default is `/opt/libdragon`.                                                         |
-| `LTO=0`          | With `MODERN=1`, links each object as it was compiled, without link-time optimization. Add `-B` when you change it.                           |
-| `BUILD_DATE=...` | With `MODERN=1`, sets the build date that the game shows and stamps into saves.                                                               |
-| `CROSS=PREFIX`   | Selects the MIPS binutils, such as `CROSS=mips-linux-gnu-`. The build finds one if you don't.                                                 |
-
-A matching ROM must keep every address of the original. When you add or
-grow code, build with `NON_MATCHING=1` or `MODERN=1` instead.
-
-A modern ROM takes the date of the last commit as its build date, so the
-same commit always builds the same ROM.
-
-## Repository map
-
-| Path           | Contents                                                                                    |
-|----------------|---------------------------------------------------------------------------------------------|
-| `src/`         | The game's source, grouped by the part of the game that it serves                           |
-| `include/`     | The game's headers, in the same folders as `src/`                                           |
-| `lib/`         | The libraries that the game links: libultra, NuSystem, libmus, n_audio, and KMC's C library |
-| `layout.txt`   | The ROM's contents, in order: each segment's objects, and the asset files                   |
-| `assets.txt`   | The asset files that `make extract` cuts from the ROM                                       |
-| `textures.txt` | The textures that C files hold, which the build makes from PNG files                        |
-| `tools/`       | Python tools for the build, the checks, and the tests                                       |
-| `tests/`       | Unit tests that run on the console, or in an emulator                                       |
-| `port/`        | The PC port                                                                                 |
-| `docs/`        | Build guides and the guide to mods                                                          |
-
-Each source file and tool starts with a comment that describes its purpose,
-so the files are the place to look for details.
-
-The game's code loads in segments. The `main` segment stays in memory at
-`0x80025C00`, and overlays load on demand at fixed addresses. The source is
-grouped by purpose, not by segment, so `layout.txt` is where you find which
-segment a file is linked into.
-
-| Folder in `src/` | Contents                                                                |
-|------------------|-------------------------------------------------------------------------|
-| `system/`        | Entry point, boot, threads, heap, overlays, asset archive, crash screen |
-| `controllers/`   | Controllers, the Rumble Pak, and the Transfer Pak                       |
-| `math/`          | Angles, random numbers, curves, matrices, and the C math library        |
-| `screen/`        | RCP setup, display lists, screen fades and wipes, and the sky           |
-| `camera/`        | Cameras, framing, and projection                                        |
-| `text/`          | Messages and fonts                                                      |
-| `audio/`         | Sound effects and music                                                 |
-| `characters/`    | Character models, animation, voices, and reactions                      |
-| `course/`        | Courses and holes: loading, terrain, collision, pins, and billboards    |
-| `shot/`          | Clubs, the ball's flight, and the shot's effects                        |
-| `round/`         | Turns, players, scoring, the round's HUD and results, and tournaments   |
-| `save/`          | Saved data, SRAM, awards, and records                                   |
-| `menus/`         | The title screen and the menus outside of play                          |
-| `cinematics/`    | Boot logos, the opening, and the staff roll                             |
-| `debug/`         | Debug text, flags, the performance meter, and the hole editor           |
-| `game/`          | The game loop and its scenes                                            |
-
-### Assets
-
-`make extract`, which `make setup` runs, cuts the files that the game reads
-from its ROM into `assets/`. Git ignores this folder. Each run overwrites
-your edits, so you only run it again after you change `assets.txt`.
-
-| Folder in `assets/` | Contents                                                                           |
-|---------------------|------------------------------------------------------------------------------------|
-| `sound/`            | The sound pointer, wave, and effect banks                                          |
-| `songs/`            | One song for each value of `enum Song`                                             |
-| `asset_archive/`    | The asset archive's 2449 assets, named by ID. `tools/asset_archive.py` packs them. |
-| `text/`             | Messages and the staff roll as text. `tools/messages.py` encodes them.             |
-| `character_models/` | Each character's models, and the patches for its other palettes                    |
-| `microcode/`        | The RSP's boot, graphics, and audio microcode, as the ROM holds it                 |
-| Other folders       | The textures that `textures.txt` lists, as PNG files, under their C file's path    |
-
-The code finds each file through the linker script, so a file can change
-size. About half of the archive's assets are images in a run-length
-encoding, which `tools/decode_asset.py` reads. They stay encoded in
-`assets/`, because the original's encoder split its runs in ways that the
-decoded image doesn't determine. Encoding a decoded image again gives a
-different file.
-
-The ROM's boot code (IPL3) and the RSP microcode are copied from your ROM as
-they are. The PC port reads everything from the ROM at start-up, so it
-needs no extracted assets.
-
-## Contributing
-
-To change the code, run the checks, and write commit messages that fit the
-project, see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+AI was heavily used, upstream for matching the decompilation, and here for
+the port's code.
 
 ## License
 
-This project's own code is under the [MIT License](LICENSE). That code
+The code of the decompilation and the port is under the [MIT License](LICENSE). That code
 includes the decompilation of the game and of KMC's C library in
 `lib/libkmc`. The other libraries in `lib/` come from elsewhere and keep
 their authors' notices: libultra from the

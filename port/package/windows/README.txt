@@ -14,6 +14,11 @@ asks for your ROM and keeps a copy, so it won't ask again. Or put the ROM
 beside mariogolf64.exe, named baserom.us.z64. Then choose Single player
 on the main menu.
 
+Windows may say "Windows protected your PC", as the program isn't signed:
+it doesn't know the file, which isn't the same as finding something in it.
+If you got it from the project's releases page, choose More info, then Run
+anyway. The project's README there tells how to check the file first.
+
 Your game needs Vulkan, which the drivers of every graphics card from the
 last several years bring. If the game won't start, update your graphics
 driver.

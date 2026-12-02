@@ -7,7 +7,7 @@ and from this repository if not.
 
 ## Before you begin
 
-Build the matching ROM once, as your [build guide](../README.md#get-started)
+Build the matching ROM once, as your [build guide](decompilation.md#get-started)
 describes. Mods use this repository's tools, Python environment, and
 extracted assets, so `make setup` must have run here.
 

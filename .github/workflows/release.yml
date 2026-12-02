@@ -35,12 +35,12 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DMG64_RELAY_STATIC=ON
           cmake --build build/relay
           strip build/relay/mariogolf64-relay
-          cp build/relay/mariogolf64-relay mariogolf64-relay-linux-x86_64
+          cp build/relay/mariogolf64-relay "mariogolf64-relay-${GITHUB_REF_NAME}-linux-x86_64"
 
       - uses: actions/upload-artifact@v5
         with:
           name: relay
-          path: mariogolf64-relay-linux-x86_64
+          path: mariogolf64-relay-${{ github.ref_name }}-linux-x86_64
 
   windows:
     name: Windows zip, and the release
@@ -80,9 +80,13 @@ jobs:
           case "${GITHUB_REF_NAME}" in
             *-*) prerelease="--prerelease" ;;
           esac
+          sha256sum \
+            "mariogolf64-windows-${GITHUB_REF_NAME}.zip" \
+            "mariogolf64-relay-${GITHUB_REF_NAME}-linux-x86_64" > SHA256SUMS.txt
           gh release create "${GITHUB_REF_NAME}" $prerelease \
             --title "mariogolf64 ${GITHUB_REF_NAME}" \
             --generate-notes \
             "mariogolf64-windows-${GITHUB_REF_NAME}.zip" \
-            "mariogolf64-relay-linux-x86_64" \
-            port/relay/mariogolf64-relay.service
+            "mariogolf64-relay-${GITHUB_REF_NAME}-linux-x86_64" \
+            port/relay/mariogolf64-relay.service \
+            SHA256SUMS.txt

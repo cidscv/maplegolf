@@ -432,7 +432,7 @@ help:
 	@echo '  NON_MATCHING=1  build a ROM whose code and data can move'
 	@echo '  MODERN=1        build with modern GCC from libdragon (N64_INST=$(N64_INST))'
 	@echo '  CROSS=PREFIX    the MIPS binutils to use (found: $(CROSS))'
-	@echo 'See README.md for the rest.'
+	@echo 'See docs/decompilation.md for the rest.'
 
 # Everything that the matching build needs from outside the repository,
 # besides the original ROM, which only you can supply

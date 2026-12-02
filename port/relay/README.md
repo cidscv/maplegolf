@@ -15,19 +15,15 @@ middle of the US, such as Chicago or Dallas.
 ## Get the program
 
 Each release has the relay server's program for 64-bit x86 Linux,
-`mariogolf64-relay-linux-x86_64`, which needs nothing installed: it's
+`mariogolf64-relay-VERSION-linux-x86_64`, which needs nothing installed: it's
 linked statically, C library and all. Beside it is its systemd service,
 `mariogolf64-relay.service`. Download it from the release's page
 and copy it to the server, or on the server, with the release's URL:
 
 ```sh
-curl -LO https://github.com/cidscv/maplegolf/releases/download/v0.1.0/mariogolf64-relay-linux-x86_64
-sudo install -m 755 mariogolf64-relay-linux-x86_64 /usr/local/bin/mariogolf64-relay
+curl -LO https://github.com/cidscv/maplegolf/releases/download/v0.8.1/mariogolf64-relay-v0.8.1-linux-x86_64
+sudo install -m 755 mariogolf64-relay-v0.8.1-linux-x86_64 /usr/local/bin/mariogolf64-relay
 ```
-
-While the repository is private, its releases are too: download the file
-on your own computer, signed in to GitHub, and copy it over, as with
-`scp mariogolf64-relay-linux-x86_64 SERVER:`.
 
 ### Or build it
 
@@ -99,7 +95,7 @@ with; give `-DMG64_DEFAULT_RELAY=...` once to change it.
 Install the new release's program over the old, and restart the service:
 
 ```sh
-sudo install -m 755 mariogolf64-relay-linux-x86_64 /usr/local/bin/mariogolf64-relay
+sudo install -m 755 mariogolf64-relay-v0.8.1-linux-x86_64 /usr/local/bin/mariogolf64-relay
 sudo systemctl restart mariogolf64-relay
 ```
 
