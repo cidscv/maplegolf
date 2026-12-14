@@ -136,6 +136,8 @@ typedef struct Config {
     int directPort;
     bool isInputDelayAuto; // Whether a host chooses it from the round trips
     int inputDelay;
+    // For a host: whether the player taking their turn has no input delay
+    bool isGolfMode;
     // Enhancements, which change how the game plays
     bool isAlwaysNight;
     bool hasClearSkies;

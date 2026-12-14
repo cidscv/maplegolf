@@ -124,11 +124,13 @@ static void TestStart(void) {
     message.as.start.playerCount = 4;
     message.as.start.inputDelay = 5;
     message.as.start.gameOptions = 0x80000005u;
-    decoded = RoundTrip(&message, 8);
+    message.as.start.watchDelay = 12;
+    decoded = RoundTrip(&message, 9);
     EXPECT(decoded.as.start.playerIndex == 3);
     EXPECT(decoded.as.start.playerCount == 4);
     EXPECT(decoded.as.start.inputDelay == 5);
     EXPECT(decoded.as.start.gameOptions == 0x80000005u);
+    EXPECT(decoded.as.start.watchDelay == 12);
 }
 
 // A start's numbers must make sense, or a guest would play a number that
@@ -394,6 +396,15 @@ static void TestChoosesInputDelay(void) {
     EXPECT(ChooseInputDelay(awful, none, 1) == 2);
 }
 
+static void TestChoosesWatchDelay(void) {
+    // Twice the input delay, at least a few frames, and no more than a
+    // session may have
+    EXPECT(ChooseWatchDelay(0) == 4);
+    EXPECT(ChooseWatchDelay(2) == 4);
+    EXPECT(ChooseWatchDelay(6) == 12);
+    EXPECT(ChooseWatchDelay(NET_INPUT_DELAY_MAX) == NET_INPUT_DELAY_MAX);
+}
+
 static void TestRefusesOthers(void) {
     static const uint8_t unknown[] = {99, 0, 0, 0};
     static const uint8_t shortInput[] = {NET_MESSAGE_INPUT, 0, 0, 0};
@@ -422,6 +433,7 @@ int main(void) {
     TestGolfers();
     TestLeft();
     TestChoosesInputDelay();
+    TestChoosesWatchDelay();
     TestRefusesOthers();
     return ReportTestResults("net_protocol_test");
 }

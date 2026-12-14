@@ -53,6 +53,7 @@ typedef struct MainMenuOnline {
     int directPort;
     bool isInputDelayAuto; // Chosen from the players' round trips
     int inputDelay;
+    bool isGolfMode; // The player taking their turn has no input delay
 } MainMenuOnline;
 
 // The Game Boy Color golfers that the character creator edits, as the
@@ -92,6 +93,7 @@ typedef struct MainMenuLobby {
     int roundTrips[MAIN_MENU_PLAYER_MAX];
     int inputDelay; // That the game would start with, or -1 while unknown
     bool isInputDelayAuto; // For a host: whether it's chosen from the trips
+    bool isGolfMode; // For a host: whether the session will have golf mode
     char names[MAIN_MENU_PLAYER_MAX][MAIN_MENU_NAME_SIZE]; // Each, or empty
     // Coming back to the room after a session, before the relay says as
     // what; and, as a guest, waiting for the room's host to come

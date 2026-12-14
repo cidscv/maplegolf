@@ -29,7 +29,7 @@
 // "MG64", which a hello starts with, so that a stray packet isn't taken for one
 #define NET_MAGIC 0x3436474Du
 // Changes whenever a message does, so that different builds don't play
-#define NET_PROTOCOL_VERSION 6
+#define NET_PROTOCOL_VERSION 7
 
 #define NET_PLAYER_MAX 4
 // Frames of input delay that a session may ask for
@@ -117,6 +117,9 @@ typedef struct NetMessage {
             uint8_t playerCount;
             uint8_t inputDelay;
             uint32_t gameOptions; // The host's, which every game plays by
+            // Golf mode's input delay for the players who watch another's
+            // turn, while the player taking it has none; 0 for no golf mode
+            uint8_t watchDelay;
         } start;
 
         struct {
@@ -202,6 +205,9 @@ void CleanNetName(const char *name, char clean[NET_NAME_SIZE]);
 // the players, each with their round trip to the hub, the relay or the
 // host (the host's own 0, straight), and its variance, in milliseconds
 int ChooseInputDelay(const int *roundTrips, const int *variances, int playerCount);
+// Golf mode's delay for the players watching a turn, from the session's
+// input delay: enough that the player taking it never waits for them
+int ChooseWatchDelay(int inputDelay);
 
 // Why a host refused, for a log
 const char *DescribeNetRefusal(uint8_t reason);

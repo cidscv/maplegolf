@@ -1731,8 +1731,55 @@ static void ShowWaitNotice(int playerIndex, long seconds) {
     SetMenuNotice(notice);
 }
 
+// Whether the last AwaitNetplayFrame had to wait for another player
+static bool f_HasNetplayWaited;
+
+// The waits for the others over a stretch of frames with the same player
+// taking their turn, or none, which the log tells of as the stretch ends:
+// in golf mode, the player taking their turn should hardly wait
+typedef struct NetplayStretch {
+    int golferPort; // -1 for none
+    long firstFrame;
+    int waitCount;
+    Uint64 waitNs;
+    Uint64 longestWaitNs;
+} NetplayStretch;
+
+static NetplayStretch f_NetplayStretch = {.golferPort = -1};
+
+static void EndNetplayStretch(long frame, int golferPort) {
+    const NetplayStretch *stretch = &f_NetplayStretch;
+
+    if (frame > stretch->firstFrame) {
+        SDL_Log(
+            "Online: frames %ld to %ld, %s: waited %" SDL_PRIu64
+            " ms in %d waits, the longest %" SDL_PRIu64 " ms",
+            stretch->firstFrame,
+            frame - 1,
+            (stretch->golferPort < 0)                            ? "between turns" :
+                (stretch->golferPort == GetNetplayPlayerIndex()) ? "taking a turn" :
+                                                                   "watching",
+            stretch->waitNs / SDL_NS_PER_MS,
+            stretch->waitCount,
+            stretch->longestWaitNs / SDL_NS_PER_MS
+        );
+    }
+
+    SDL_zero(f_NetplayStretch);
+    f_NetplayStretch.golferPort = golferPort;
+    f_NetplayStretch.firstFrame = frame;
+}
+
+static void NoteNetplayWait(Uint64 waitNs) {
+    f_NetplayStretch.waitCount++;
+    f_NetplayStretch.waitNs += waitNs;
+    f_NetplayStretch.longestWaitNs = SDL_max(f_NetplayStretch.longestWaitNs, waitNs);
+}
+
 static bool AwaitNetplayFrame(void) {
     const long frame = CountGameFrames();
+    const int golferPort = osPcGetGolferPort();
+    const Uint64 called = SDL_GetTicksNS();
     const Uint64 presentPeriod = SDL_NS_PER_SECOND / (Uint64)SDL_max(f_PresentRate, 1);
     Uint64 start = 0;
     Uint64 lastPresent = 0;
@@ -1740,11 +1787,23 @@ static bool AwaitNetplayFrame(void) {
     bool isNoticeShown = false;
     long noticeSeconds = 0;
 
+    // Online players play on the ports of their places, so the port of the
+    // player taking their turn is that player's place
+    SetNetplayGolfer(golferPort);
+    if (golferPort != f_NetplayStretch.golferPort) {
+        EndNetplayStretch(frame, golferPort);
+    }
+
+    f_HasNetplayWaited = false;
     while (true) {
         Uint64 now;
 
         switch (PrepareNetplayFrame(frame, TakeLocalNetPad)) {
             case NETPLAY_FRAME_READY:
+                if (f_HasNetplayWaited) {
+                    NoteNetplayWait(SDL_GetTicksNS() - called);
+                }
+
                 if (isNoticeShown) {
                     SetMenuNotice(NULL);
                 }
@@ -1787,6 +1846,7 @@ static bool AwaitNetplayFrame(void) {
                 ShowDesync();
                 return false;
             case NETPLAY_FRAME_WAITING:
+                f_HasNetplayWaited = true;
                 break;
         }
 
@@ -1959,6 +2019,7 @@ static bool StartOnlinePlay(const Options *options, const uint8_t *rom, size_t r
         .port = (uint16_t)options->hostPort,
         .playerCount = options->playerCount,
         .inputDelay = options->inputDelay,
+        .isGolfMode = options->isGolfMode,
         .romChecksum = ComputeRomChecksum(rom, romSize),
         .buildChecksum = ChecksumBuild(),
         .waitMs = NETPLAY_WAIT_MS,
@@ -2048,6 +2109,7 @@ static void DescribeOnlineSettings(MainMenuOnline *online) {
     online->directPort = f_Config.directPort;
     online->isInputDelayAuto = f_Config.isInputDelayAuto;
     online->inputDelay = f_Config.inputDelay;
+    online->isGolfMode = f_Config.isGolfMode;
 }
 
 // Keeps what the Multiplayer page holds in the settings, for next time
@@ -2061,13 +2123,16 @@ static void KeepOnlineSettings(const MainMenuOnline *online) {
         SDL_strcmp(online->relayAddress, f_Config.relayAddress) != 0 ||
         SDL_strcmp(online->directAddress, f_Config.directAddress) != 0 ||
         online->directPort != f_Config.directPort ||
-        inputDelay != f_Config.inputDelay) {
+        online->isInputDelayAuto != f_Config.isInputDelayAuto ||
+        inputDelay != f_Config.inputDelay ||
+        online->isGolfMode != f_Config.isGolfMode) {
         SDL_strlcpy(f_Config.playerName, name, sizeof(f_Config.playerName));
         SDL_strlcpy(f_Config.relayAddress, online->relayAddress, sizeof(f_Config.relayAddress));
         SDL_strlcpy(f_Config.directAddress, online->directAddress, sizeof(f_Config.directAddress));
         f_Config.directPort = online->directPort;
         f_Config.isInputDelayAuto = online->isInputDelayAuto;
         f_Config.inputDelay = inputDelay;
+        f_Config.isGolfMode = online->isGolfMode;
         f_AreMenuSettingsChanged = true;
     }
 }
@@ -2126,6 +2191,7 @@ static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t
     relay = (online.relayAddress[0] != '\0') ? online.relayAddress : MG64_DEFAULT_RELAY;
     netplay.playerName = f_Config.playerName;
     netplay.inputDelay = f_Config.isInputDelayAuto ? NETPLAY_INPUT_DELAY_AUTO : f_Config.inputDelay;
+    netplay.isGolfMode = f_Config.isGolfMode;
     netplay.port = (uint16_t)f_Config.directPort;
     SDL_zero(f_Lobby);
     f_Lobby.isHost = choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_HOST_DIRECT;
@@ -2133,6 +2199,7 @@ static bool PlayOnlineFromMenu(MainMenuChoice choice, const uint8_t *rom, size_t
         choice == MAIN_MENU_CHOICE_HOST_ROOM || choice == MAIN_MENU_CHOICE_JOIN_ROOM;
     f_Lobby.port = f_Config.directPort;
     f_Lobby.isInputDelayAuto = f_Config.isInputDelayAuto;
+    f_Lobby.isGolfMode = f_Config.isGolfMode;
     if (f_Lobby.isHost) {
         f_Lobby.playerCount = 1;
     }
@@ -2186,6 +2253,7 @@ static bool ReturnToRoomFromMenu(const Options *options, const uint8_t *rom, siz
         .buildChecksum = ChecksumBuild(),
         .playerName = f_Config.playerName,
         .inputDelay = f_Config.isInputDelayAuto ? NETPLAY_INPUT_DELAY_AUTO : f_Config.inputDelay,
+        .isGolfMode = f_Config.isGolfMode,
         .roomToken = options->roomToken,
     };
 
@@ -2196,6 +2264,7 @@ static bool ReturnToRoomFromMenu(const Options *options, const uint8_t *rom, siz
     f_Lobby.isRelayed = true;
     f_Lobby.isReturning = true;
     f_Lobby.isInputDelayAuto = f_Config.isInputDelayAuto;
+    f_Lobby.isGolfMode = f_Config.isGolfMode;
     SDL_strlcpy(f_Lobby.where, netplay.relayAddress, sizeof(f_Lobby.where));
     if (options->onlineNotice != NULL) {
         SDL_strlcpy(f_Lobby.notice, options->onlineNotice, sizeof(f_Lobby.notice));
@@ -2318,6 +2387,14 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
             break;
         }
 
+        // Watching another's turn in golf mode, the game plays as that
+        // player's frames come, a trip behind, and needn't catch up with its
+        // own pace after a wait: nobody waits for it, and catching up would
+        // only run into the next wait
+        if (!isLockstep && f_HasNetplayWaited && IsNetplayWatching()) {
+            next = SDL_GetTicksNS();
+        }
+
         f_ShownFramebuffer = PcRaiseRetrace();
         if (isLockstep) {
             (void)AwaitGameInLockstep(frameCount, PollQuitEvents);
@@ -2435,6 +2512,10 @@ static bool ShutDown(
     osPcSetGameFrameHook(NULL);
     StopStateLog();
     ShareControllers(0, 0, NULL);
+    if (IsNetplayActive()) {
+        EndNetplayStretch(CountGameFrames(), -1);
+    }
+
     StopNetplay();
     RecordFirstPort(NULL);
     if (!CloseInputRecorder(f_Recorder)) {

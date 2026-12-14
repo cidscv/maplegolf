@@ -14,6 +14,7 @@ static u32 f_PendingGameOptions;
 static u32 f_GameRequests;
 // What the game has told the platform of itself
 static u32 f_GameStatus;
+static int f_GolferPort = -1;
 // The port's Game Boy Color golfers, which the platform sets before the game
 // boots
 static OSPcGolfer f_Golfers[OS_PC_GOLFER_COUNT];
@@ -72,6 +73,14 @@ void osPcSetGameStatus(u32 status, int isOn) {
 
 int osPcHasGameStatus(u32 status) {
     return (__atomic_load_n(&f_GameStatus, __ATOMIC_ACQUIRE) & status) != 0;
+}
+
+void osPcSetGolferPort(int port) {
+    __atomic_store_n(&f_GolferPort, port, __ATOMIC_RELEASE);
+}
+
+int osPcGetGolferPort(void) {
+    return __atomic_load_n(&f_GolferPort, __ATOMIC_ACQUIRE);
 }
 
 void osPcEndGameFrame(void) {

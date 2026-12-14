@@ -5468,3 +5468,25 @@ void UpdateTurns(void) {
 
     UpdateGolfBalls();
 }
+
+#ifdef TARGET_PC
+s32 FindPcGolferPort(void) {
+    const s32 playerIndex = g_GameState.currentPlayerIndex;
+    s32 controllerIndex;
+
+    if ((g_Scene != SCENE_PLAY_ROUND && g_Scene != SCENE_PLAY_HOLE) ||
+        !IsTurnTakingStep(g_GameState.step) ||
+        playerIndex < 0 ||
+        playerIndex >= g_GameState.playerCount ||
+        g_Players[playerIndex].isComputer) {
+        return -1;
+    }
+
+    controllerIndex = g_Players[playerIndex].controllerIndex;
+    if (controllerIndex < 0 || controllerIndex >= g_ControllerCount) {
+        return -1;
+    }
+
+    return g_PlayerControllerPorts[controllerIndex];
+}
+#endif

@@ -25,6 +25,7 @@
 #include "math/math_util.h"
 #include "menus/unlocks.h"
 #include "round/play.h"
+#include "round/turn.h"
 #include "save/save.h"
 #include "screen/screen.h"
 #include "shot/ball_simulation.h"
@@ -682,6 +683,8 @@ void HandleGfxRetrace(s32 pendingTaskCount) {
 
                 // What the port's menu shows of the save
                 osPcSetGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED, IsEverythingUnlockedOnPc());
+                // Whose turn it is, for online play's golf mode
+                osPcSetGolferPort(FindPcGolferPort());
 #endif
                 if (g_FrameStepState == FRAME_STEP_ONE_FRAME) {
                     g_FrameStepState = FRAME_STEP_PAUSED;

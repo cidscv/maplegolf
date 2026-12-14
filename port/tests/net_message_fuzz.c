@@ -31,6 +31,7 @@ static void CheckLimits(const NetMessage *message) {
             FUZZ_CHECK(message->as.start.playerCount <= NET_PLAYER_MAX);
             FUZZ_CHECK(message->as.start.playerIndex < message->as.start.playerCount);
             FUZZ_CHECK(message->as.start.inputDelay <= NET_INPUT_DELAY_MAX);
+            FUZZ_CHECK(message->as.start.watchDelay <= NET_INPUT_DELAY_MAX);
             break;
         case NET_MESSAGE_INPUT:
             FUZZ_CHECK(message->as.input.playerIndex < NET_PLAYER_MAX);

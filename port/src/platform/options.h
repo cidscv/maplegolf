@@ -43,6 +43,9 @@ typedef struct Options {
     int hostPort;
     int playerCount;
     int inputDelay; // In the game's frames, or OPTIONS_INPUT_DELAY_AUTO
+    // For a host: whether the player taking their turn has no input delay,
+    // and those watching more; on unless --golf-mode off
+    bool isGolfMode;
     const char *joinAddress;
     const char *roomCode; // As typed
     const char *relayAddress; // "name" or "name:port", or NULL for the built-in

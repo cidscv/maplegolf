@@ -314,6 +314,12 @@ void LayOutMultiplayer(float scale) {
 
     ImGui::Spacing();
     if (ImGui::CollapsingHeader("Advanced")) {
+        ImGui::Checkbox("Golf mode", &online.isGolfMode);
+        ImGui::SetItemTooltip(
+            "For a host: the player taking their shot plays with no input delay, for the swing's "
+            "timing, and the others, who watch, with more. Their games show the shot a moment "
+            "later."
+        );
         ImGui::Checkbox("Choose the input delay from the players' pings", &online.isInputDelayAuto);
         ImGui::SetItemTooltip(
             "For a host: the game's frames between a press and what it does, which hides the trip "
@@ -412,9 +418,10 @@ void LayOutPlayers() {
     ImGui::EndTable();
     if (lobby.inputDelay >= 0) {
         ImGui::TextDisabled(
-            "Input delay: %d frames%s",
+            "Input delay: %d frames%s%s",
             lobby.inputDelay,
-            (lobby.isHost && lobby.isInputDelayAuto) ? ", from the pings" : ""
+            (lobby.isHost && lobby.isInputDelayAuto) ? ", from the pings" : "",
+            (lobby.isHost && lobby.isGolfMode) ? "; golf mode, none on your shot" : ""
         );
     }
 }

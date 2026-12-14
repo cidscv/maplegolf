@@ -22,7 +22,7 @@ static void PrintUsage(const char *program) {
         "[--screenshot-tween N] "
         "[--input-script PATH] "
         "[--record PATH] [--state-log PATH] [--host PORT | --host-room] [--players N] "
-        "[--input-delay N|auto] "
+        "[--input-delay N|auto] [--golf-mode on|off] "
         "[--join HOST[:PORT] | --join-room CODE] [--relay HOST[:PORT]] [--name NAME] "
         "[--test-desync FRAME] "
         "[--version] [ROM]",
@@ -55,6 +55,7 @@ bool ParseOptions(int argc, char **argv, Options *options) {
     options->hostPort = OPTIONS_DEFAULT_PORT;
     options->playerCount = 2;
     options->inputDelay = OPTIONS_DEFAULT_INPUT_DELAY;
+    options->isGolfMode = true;
     options->testDesyncFrame = -1;
     for (i = 1; i < argc; i++) {
         const char *argument = argv[i];
@@ -179,6 +180,16 @@ bool ParseOptions(int argc, char **argv, Options *options) {
 
             options->inputDelay = (int)number;
         }
+        else if (SDL_strcmp(argument, "--golf-mode") == 0 && i + 1 < argc) {
+            const char *value = argv[++i];
+
+            if (SDL_strcmp(value, "on") != 0 && SDL_strcmp(value, "off") != 0) {
+                SDL_Log("Golf mode must be on or off");
+                return false;
+            }
+
+            options->isGolfMode = SDL_strcmp(value, "on") == 0;
+        }
         else if (SDL_strcmp(argument, "--test-desync") == 0 && i + 1 < argc) {
             // For testing: nudges the random numbers at the end of the frame,
             // so that this game goes its own way
@@ -280,6 +291,7 @@ static const DroppedOption f_DroppedOptions[] = {
     {"--host-room", 0},
     {"--players", 1},
     {"--input-delay", 1},
+    {"--golf-mode", 1},
     {"--join", 1},
     {"--join-room", 1},
     {"--name", 1},

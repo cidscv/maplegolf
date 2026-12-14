@@ -3,7 +3,7 @@
 #include <string.h>
 
 #define HELLO_SIZE 15
-#define START_SIZE 8
+#define START_SIZE 9
 #define INPUT_SIZE 10
 #define REFUSE_SIZE 2
 #define SAVE_HEADER_SIZE 5
@@ -126,6 +126,7 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
             bytes[2] = message->as.start.playerCount;
             bytes[3] = message->as.start.inputDelay;
             Put32(bytes + 4, message->as.start.gameOptions);
+            bytes[8] = message->as.start.watchDelay;
             return START_SIZE;
         case NET_MESSAGE_INPUT:
             bytes[1] = message->as.input.playerIndex;
@@ -287,10 +288,12 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
             message->as.start.playerCount = bytes[2];
             message->as.start.inputDelay = bytes[3];
             message->as.start.gameOptions = Get32(bytes + 4);
+            message->as.start.watchDelay = bytes[8];
             return message->as.start.playerCount >= 1 &&
                 message->as.start.playerCount <= NET_PLAYER_MAX &&
                 message->as.start.playerIndex < message->as.start.playerCount &&
-                message->as.start.inputDelay <= NET_INPUT_DELAY_MAX;
+                message->as.start.inputDelay <= NET_INPUT_DELAY_MAX &&
+                message->as.start.watchDelay <= NET_INPUT_DELAY_MAX;
         case NET_MESSAGE_INPUT:
             if (length != INPUT_SIZE) {
                 return false;
@@ -531,6 +534,23 @@ int ChooseInputDelay(const int *roundTrips, const int *variances, int playerCoun
     }
 
     return (frames > CHOSEN_INPUT_DELAY_MAX) ? CHOSEN_INPUT_DELAY_MAX : frames;
+}
+
+// The least delay for watchers, which a session with no input delay still
+// needs to hide a trip on a fast network
+#define WATCH_DELAY_MIN 4
+
+int ChooseWatchDelay(int inputDelay) {
+    // The player taking their turn sends each frame's controller as it plays
+    // it, which a watcher's game plays a trip later; a watcher's controller
+    // then takes another trip back. The input delay covers one trip.
+    const int frames = 2 * inputDelay;
+
+    if (frames < WATCH_DELAY_MIN) {
+        return WATCH_DELAY_MIN;
+    }
+
+    return (frames > NET_INPUT_DELAY_MAX) ? NET_INPUT_DELAY_MAX : frames;
 }
 
 const char *DescribeNetRefusal(uint8_t reason) {

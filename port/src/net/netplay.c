@@ -5,8 +5,10 @@
 #include "net_link.h"
 
 // The frames of controllers kept, from the game's next onwards: more than any
-// player can be ahead, which is twice the input delay at most
+// player can be ahead, which is twice the largest input delay at most, a
+// golf mode watcher's among them
 #define RING_FRAMES 256
+SDL_COMPILE_TIME_ASSERT(ring_frames, RING_FRAMES > 2 * NET_INPUT_DELAY_MAX);
 // How often, while waiting, guests tell the host their round trips, and the
 // host tells the guests who's there
 #define LOBBY_UPDATE_MS 500
@@ -36,7 +38,15 @@ static char f_RoomCode[RELAY_CODE_LENGTH + 1];
 // The host's options of the game's play, and its golfers
 static uint32_t f_GameOptions;
 static NetGolfer f_Golfers[NET_GOLFER_COUNT];
+// The session's input delay, which every player has in the menus, and with
+// which the first frames rest
 static int f_InputDelay;
+// Golf mode's delay for a player watching another's turn, or 0 for no golf
+// mode; and the player taking it, or -1, as the local game last said
+static int f_WatchDelay;
+static int f_GolferPlayer;
+// The input delay that the local player's controller now has
+static int f_LocalDelay;
 static bool f_HasLinks;
 // A guest's link to the host, or for the host, each guest's, by player; -1
 // for none, and for the local player
@@ -538,10 +548,13 @@ static void Service(int timeoutMs) {
 
 // --- Starting ---
 
-static bool Begin(int playerIndex, int playerCount, int inputDelay) {
+static bool Begin(int playerIndex, int playerCount, int inputDelay, int watchDelay) {
     f_PlayerIndex = playerIndex;
     f_PlayerCount = playerCount;
     f_InputDelay = inputDelay;
+    f_WatchDelay = watchDelay;
+    f_GolferPlayer = -1;
+    f_LocalDelay = inputDelay;
     f_NextLocalFrame = inputDelay;
     SDL_zeroa(f_HasLeft);
     ClearRing();
@@ -559,6 +572,14 @@ static bool Begin(int playerIndex, int playerCount, int inputDelay) {
         playerCount,
         inputDelay
     );
+    if (watchDelay > 0) {
+        SDL_Log(
+            "Online: golf mode, with no input delay for the player taking their turn and %d "
+            "frames for those watching",
+            watchDelay
+        );
+    }
+
     return true;
 }
 
@@ -747,6 +768,7 @@ static bool AwaitGuests(
     const Uint64 deadline = SDL_GetTicks() + CONNECT_TIMEOUT_MS;
     Uint64 nextUpdate = 0;
     int inputDelay;
+    int watchDelay;
 
     for (int i = 0; i < NET_PLAYER_MAX; i++) {
         lobby.roundTrips[i] = -1;
@@ -833,6 +855,7 @@ static bool AwaitGuests(
     }
 
     inputDelay = ChooseLobbyInputDelay(options, &lobby);
+    watchDelay = options->isGolfMode ? ChooseWatchDelay(inputDelay) : 0;
     if (options->inputDelay == NETPLAY_INPUT_DELAY_AUTO) {
         SDL_Log("Online: chose an input delay of %d frames for the round trips", inputDelay);
         for (int i = 0; i < lobby.playerCount; i++) {
@@ -876,12 +899,13 @@ static bool AwaitGuests(
         start.as.start.playerCount = (uint8_t)lobby.playerCount;
         start.as.start.inputDelay = (uint8_t)inputDelay;
         start.as.start.gameOptions = options->gameOptions;
+        start.as.start.watchDelay = (uint8_t)watchDelay;
         Send(f_Links[i], &start);
     }
 
     FlushNetLinks();
     f_GameOptions = options->gameOptions;
-    return Begin(0, lobby.playerCount, inputDelay);
+    return Begin(0, lobby.playerCount, inputDelay, watchDelay);
 }
 
 // Splits "name:port" into the name and the port, which defaults
@@ -1102,7 +1126,8 @@ static Joining HandleJoiningEvent(
                 (void)Begin(
                     message.as.start.playerIndex,
                     message.as.start.playerCount,
-                    message.as.start.inputDelay
+                    message.as.start.inputDelay,
+                    message.as.start.watchDelay
                 );
                 return JOINING_STARTED;
             }
@@ -1404,11 +1429,46 @@ int FindMissingNetplayPlayer(long frame) {
     return -1;
 }
 
+void SetNetplayGolfer(int playerIndex) {
+    f_GolferPlayer = (playerIndex >= 0 && playerIndex < f_PlayerCount) ? playerIndex : -1;
+}
+
+bool IsNetplayWatching(void) {
+    return f_WatchDelay > 0 && f_GolferPlayer >= 0 && f_GolferPlayer != f_PlayerIndex;
+}
+
+// In golf mode, the player taking their turn plays with no delay, and those
+// watching with enough that they never keep that player waiting; otherwise,
+// and in the menus, everyone has the session's
+static int ChooseLocalDelay(void) {
+    if (f_WatchDelay == 0 || f_GolferPlayer < 0) {
+        return f_InputDelay;
+    }
+
+    return (f_GolferPlayer == f_PlayerIndex) ? 0 : f_WatchDelay;
+}
+
 NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take) {
+    const int delay = ChooseLocalDelay();
     bool isSent = false;
     int missing;
 
-    while (f_NextLocalFrame <= nextFrame + f_InputDelay) {
+    // A longer delay sends the frames that it skips ahead to with the
+    // controller as it is now; a shorter one sends nothing until the frames
+    // already sent have been played
+    if (delay != f_LocalDelay) {
+        SDL_Log(
+            "Online: input delay of %d frames from frame %ld%s",
+            delay,
+            nextFrame,
+            (f_GolferPlayer == f_PlayerIndex) ? ", taking a turn" :
+                (f_GolferPlayer >= 0)         ? ", watching" :
+                                                ""
+        );
+        f_LocalDelay = delay;
+    }
+
+    while (f_NextLocalFrame <= nextFrame + delay) {
         NetPad pad;
 
         take(f_NextLocalFrame, &pad);

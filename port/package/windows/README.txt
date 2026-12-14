@@ -44,8 +44,12 @@ turns away anyone whose differ.
 Type your name on the Multiplayer page, for the others to see who's who.
 The lobby shows each player's ping. The host's game chooses the input
 delay from the pings as the game starts: a little lag on each press, for
-smooth play. Under Advanced, the host can set it instead. The Multiplayer
-page remembers the relay server and the host's address for next time.
+smooth play. Under Advanced, the host can set it instead. In golf mode,
+on unless the host turns it off under Advanced, the player taking their
+shot has no lag at all, for the swing's timing, and the others, who only
+watch, have more: they see each shot a moment later, and the game pauses
+for a moment as the turn passes. The Multiplayer page remembers the relay
+server and the host's address for next time.
 
 The game plays from the host's save; nobody else's save changes. Each
 player plays with their own controller or keyboard, as players 1 to 4 in

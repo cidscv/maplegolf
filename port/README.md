@@ -370,7 +370,21 @@ players; the host sets it for everyone. From the Multiplayer page, it's
 chosen from the players' pings by default: enough frames for the slowest
 trip between two players, and one more, from 2 to 10. `--input-delay N`
 sets it, 3 frames (a tenth of a second) by default, and `--input-delay
-auto` chooses it as the menu does. Each game waits for every player's
+auto` chooses it as the menu does.
+
+In golf mode, which the host chooses under Advanced, on by default, or
+turns off with `--golf-mode off`, the player taking their turn on a hole
+has no input delay, for the power meter's timing, and the others, who
+only watch, twice the session's, at least 4 frames: enough that the
+player taking the turn never waits for them. Each game tells whose turn
+it is from its own state, the same as everyone's, and chooses only its
+own delay, so nothing more is sent. The watchers' games play the turn a
+trip behind, and pause for about a round trip as the turn passes to
+another player. In the menus, between holes and on a computer's turn,
+everyone has the session's delay. The log tells, for each stretch of
+turns, how long the game waited for the others.
+
+Each game waits for every player's
 controller before it plays a frame. After a second's wait, it shows whom
 it waits for, and the settings menu opens to leave. It stops if a player
 it waits for leaves, and a player whose game or network goes silent counts

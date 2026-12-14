@@ -45,6 +45,9 @@ typedef struct NetplayOptions {
     // For a host: in the game's frames, or NETPLAY_INPUT_DELAY_AUTO to
     // choose it from the players' round trips as the session starts
     int inputDelay;
+    // For a host: whether the player taking their turn plays with no input
+    // delay, and the others, who watch, with more
+    bool isGolfMode;
     // Which every player's must match, or the games would differ
     uint32_t romChecksum;
     uint32_t buildChecksum;
@@ -134,6 +137,13 @@ const char *GetNetplayPlayerName(int playerIndex);
 // delay past nextFrame, the game's next, taking each with take, hears from
 // the others, and tells whether the game can play nextFrame
 NetplayFrame PrepareNetplayFrame(long nextFrame, TakeLocalPad take);
+// In golf mode, the player taking their turn, from the local game's state
+// after the last frame, or -1 for none: it sets the delay that the next
+// PrepareNetplayFrame sends the local player's controller with
+void SetNetplayGolfer(int playerIndex);
+// Whether the local player watches another's turn in golf mode, and so may
+// trail that player's game without keeping anyone waiting
+bool IsNetplayWatching(void);
 
 // Waits up to timeoutMs for news from the others
 void WaitForNetplay(int timeoutMs);

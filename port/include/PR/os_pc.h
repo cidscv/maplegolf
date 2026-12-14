@@ -203,6 +203,13 @@ void osPcSetGameStatus(u32 status, int isOn);
 int osPcHasGameStatus(u32 status);
 void osPcSetGameFrameHook(void (*hook)(void));
 
+/* What the game tells the platform at the end of each frame of whose turn it
+   is: the controller port of the player taking their turn on a hole, or -1
+   for none, in the menus, between holes and on a computer's turn. Every
+   online game has the same, from the same state. */
+void osPcSetGolferPort(int port);
+int osPcGetGolferPort(void);
+
 /* Tags that the game's display lists carry, in G_NOOP commands, for the
    port's renderer alone. Between the two, texture rectangles across the
    screen repeat their texture on into a wide screen's margins, as the

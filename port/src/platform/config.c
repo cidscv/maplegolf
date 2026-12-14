@@ -374,6 +374,14 @@ static const Setting f_Settings[] = {
         CONFIG_INPUT_DELAY_MAX,
         "For a host: the game's frames, a 30th of a second each, between a\n"
         "press and its effect, which hides the trip between the players"},
+    {"online",
+        "golf_mode",
+        SETTING_BOOL,
+        FIELD(isGolfMode),
+        0,
+        0,
+        "For a host: golf mode, in which the player taking their turn has no\n"
+        "input delay, and the others, who watch, have more"},
     GOLFER(
         "golfer1",
         0,
@@ -483,6 +491,7 @@ void SetDefaultConfig(Config *config) {
     config->volume = CONFIG_VOLUME_MAX;
     config->directPort = CONFIG_DEFAULT_PORT;
     config->isInputDelayAuto = true;
+    config->isGolfMode = true;
     config->hasGbcGolfers = true;
     SDL_memcpy(config->golfers, f_DefaultGolfers, sizeof(config->golfers));
     config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
