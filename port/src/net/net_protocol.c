@@ -220,9 +220,12 @@ size_t EncodeNetMessage(const NetMessage *message, uint8_t *bytes) {
 
             for (int i = 0; i < NET_GOLFER_COUNT; i++) {
                 const NetGolfer *golfer = &message->as.golfers.golfers[i];
-                size_t length = strlen(golfer->name);
+                // Within the name's room alone: one with no NUL there, too
+                // long, isn't sent
+                const char *end = memchr(golfer->name, '\0', sizeof(golfer->name));
+                const size_t length = (end != NULL) ? (size_t)(end - golfer->name) : 0;
 
-                if (length > NET_GOLFER_NAME_MAX) {
+                if (end == NULL) {
                     return 0;
                 }
 

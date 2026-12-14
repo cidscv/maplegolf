@@ -355,7 +355,8 @@ static void TestGolfers(void) {
     EXPECT(!DecodeNetMessage(bytes, length, &decoded));
     length = EncodeNetMessage(&message, bytes);
     EXPECT(!DecodeNetMessage(bytes, length - 1, &decoded));
-    strcpy(message.as.golfers.golfers[1].name, "Elevenlongs");
+    // Its room full of letters, with no NUL
+    memset(message.as.golfers.golfers[1].name, 'x', sizeof(message.as.golfers.golfers[1].name));
     EXPECT(EncodeNetMessage(&message, bytes) == 0);
 }
 
