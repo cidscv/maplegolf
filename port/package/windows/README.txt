@@ -37,8 +37,10 @@ Playing online (early test)
 ---------------------------
 
 Up to four players, each on their own computer, play one game together.
-Everyone needs this same build of the port and the same ROM; the game
-turns away anyone whose differ.
+Everyone needs this same version of the port and the same ROM; the game
+turns away anyone whose differ. Once the host starts, every game goes
+straight to the character select, where each player picks on their own
+controller. Two players with the same name are told apart by a number.
 
 @MG64_PACKAGE_ONLINE_STEPS@
 Type your name on the Multiplayer page, for the others to see who's who.

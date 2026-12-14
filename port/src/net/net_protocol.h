@@ -200,6 +200,14 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message);
 // Makes a name fit to send: printable ASCII, other characters becoming
 // '?', without spaces at its ends, and cut to NET_NAME_MAX bytes
 void CleanNetName(const char *name, char clean[NET_NAME_SIZE]);
+// Makes a name that another player already has, whatever its letters' case,
+// the first of "name 2", "name 3" and so on that nobody has, cut to fit
+// NET_NAME_MAX bytes; an empty name, for none, stays as it is
+void MakeNetNameUnique(
+    char name[NET_NAME_SIZE],
+    const char (*taken)[NET_NAME_SIZE],
+    int takenCount
+);
 
 // The input delay, in frames, that covers the slowest trip between two of
 // the players, each with their round trip to the hub, the relay or the

@@ -2512,6 +2512,16 @@ void UpdateMenuTitleScreen(void) {
         return;
     }
 
+#ifdef TARGET_PC
+    // Online, a new game with every player, as if chosen, once
+    index = osPcTakeMenuSkip();
+    if (index > 0 && index <= PLAYER_COUNT_MAX) {
+        g_MenuMemory.playerCountChoice = index - 1;
+        g_MenuMemory.titleChoice = TITLE_CHOICE_NEW_GAME;
+        g_MenuPressedButtons |= A_BUTTON;
+    }
+#endif
+
     if (g_MenuPressedButtons & A_BUTTON) {
         PlaySound(SOUND_MENU_CONFIRM, MENU_SOUND_CHANNEL, MENU_VOLUME_SOFT);
         titleChoice = g_MenuMemory.titleChoice;

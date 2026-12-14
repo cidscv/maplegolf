@@ -26,6 +26,8 @@ extern "C" {
 // Room for a room's code and its NUL
 #define MAIN_MENU_CODE_SIZE 6
 #define MAIN_MENU_PLAYER_MAX 4
+// The UDP port of a relay server, and of a host without one, unless given
+#define MAIN_MENU_DEFAULT_PORT 27064
 
 typedef enum MainMenuChoice {
     MAIN_MENU_CHOICE_NONE, // Nothing chosen yet

@@ -1895,11 +1895,10 @@ static bool AwaitNetplayFrame(void) {
 }
 
 // What tells one build of the port from another, which must match online,
-// as the game's code might differ
+// as the game's code might differ: the code's hash, so that builds of the
+// same code from different commits, or on different machines, play together
 static uint32_t ChecksumBuild(void) {
-    uint32_t crc = SDL_crc32(0, g_PortVersion, SDL_strlen(g_PortVersion));
-
-    return SDL_crc32(crc, g_PortRevision, SDL_strlen(g_PortRevision));
+    return SDL_crc32(0, g_PortCodeHash, SDL_strlen(g_PortCodeHash));
 }
 
 // The sizes and limits that the menu and the settings share with online play
@@ -1910,6 +1909,8 @@ SDL_COMPILE_TIME_ASSERT(menu_name, MAIN_MENU_NAME_SIZE == NET_NAME_SIZE);
 SDL_COMPILE_TIME_ASSERT(config_name, CONFIG_NAME_SIZE == NET_NAME_SIZE);
 SDL_COMPILE_TIME_ASSERT(config_delay, CONFIG_INPUT_DELAY_MAX == NET_INPUT_DELAY_MAX);
 SDL_COMPILE_TIME_ASSERT(config_port, CONFIG_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
+SDL_COMPILE_TIME_ASSERT(menu_port, MAIN_MENU_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
+SDL_COMPILE_TIME_ASSERT(relay_port, RELAY_DEFAULT_PORT == NETPLAY_DEFAULT_PORT);
 
 // The room's code shown in the window's title, or empty
 static char f_TitleRoomCode[RELAY_CODE_LENGTH + 1];
@@ -1991,6 +1992,8 @@ static bool StartSession(NetplayOptions *netplay, NetplayWait wait) {
     }
 
     osPcSetGameOptions(GetNetplayGameOptions());
+    // Straight to the character select, with everyone
+    osPcSetMenuSkip(GetNetplayPlayerCount());
     {
         NetGolfer golfers[NET_GOLFER_COUNT];
 
@@ -2656,7 +2659,7 @@ int main(int argc, char *argv[]) {
         atexit(StopLogFile);
     }
 
-    SDL_Log("mariogolf64 %s (%s)", g_PortVersion, g_PortRevision);
+    SDL_Log("mariogolf64 %s (%s, code %.8s)", g_PortVersion, g_PortRevision, g_PortCodeHash);
     if (options.isVersionShown) {
         return EXIT_SUCCESS;
     }

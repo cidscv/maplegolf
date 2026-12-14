@@ -276,9 +276,15 @@ void LayOutMultiplayer(float scale) {
     ImGui::SetNextItemWidth(-FLT_MIN);
     ImGui::InputTextWithHint(
         "##relay",
-        (f_MainMenu.builtInRelay[0] != '\0') ? f_MainMenu.builtInRelay : "name or name:port",
+        (f_MainMenu.builtInRelay[0] != '\0') ? f_MainMenu.builtInRelay : "name, or name:port",
         online.relayAddress,
         sizeof(online.relayAddress)
+    );
+    ImGui::SetItemTooltip(
+        "A relay server's name or address, at UDP port %d unless it ends in :port. A relay that "
+        "you run yourself listens on %d too, unless you start it with another.",
+        MAIN_MENU_DEFAULT_PORT,
+        MAIN_MENU_DEFAULT_PORT
     );
     if (PanelButton("Host a game", scale, hasRelay)) {
         ChooseOnline(MAIN_MENU_CHOICE_HOST_ROOM, "Host a game");
@@ -339,6 +345,9 @@ void LayOutMultiplayer(float scale) {
             online.directPort = SDL_clamp(online.directPort, 1, 65535);
         }
 
+        ImGui::SameLine();
+        ImGui::TextDisabled("%d by default", MAIN_MENU_DEFAULT_PORT);
+
         if (PanelButton("Host on this port", scale, true)) {
             ChooseOnline(MAIN_MENU_CHOICE_HOST_DIRECT, "Host on this port");
         }
@@ -346,9 +355,12 @@ void LayOutMultiplayer(float scale) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         ImGui::InputTextWithHint(
             "##address",
-            "The host's address",
+            "The host's address, or address:port",
             online.directAddress,
             sizeof(online.directAddress)
+        );
+        ImGui::SetItemTooltip(
+            "The host's public address, at the port above unless it ends in :port."
         );
         if (PanelButton("Join at this address", scale, online.directAddress[0] != '\0')) {
             ChooseOnline(MAIN_MENU_CHOICE_JOIN_DIRECT, "Join at this address");

@@ -501,6 +501,66 @@ bool DecodeNetMessage(const uint8_t *bytes, size_t length, NetMessage *message) 
     return false;
 }
 
+static char ToLower(char character) {
+    return (character >= 'A' && character <= 'Z') ? (char)(character - 'A' + 'a') : character;
+}
+
+static bool IsNetNameTaken(const char *name, const char (*taken)[NET_NAME_SIZE], int takenCount) {
+    for (int i = 0; i < takenCount; i++) {
+        size_t j = 0;
+
+        // ASCII alone, as CleanNetName leaves it
+        while (name[j] != '\0' && ToLower(name[j]) == ToLower(taken[i][j])) {
+            j++;
+        }
+
+        if (name[j] == '\0' && taken[i][j] == '\0') {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+void MakeNetNameUnique(
+    char name[NET_NAME_SIZE],
+    const char (*taken)[NET_NAME_SIZE],
+    int takenCount
+) {
+    char base[NET_NAME_SIZE];
+
+    if (name[0] == '\0' || !IsNetNameTaken(name, taken, takenCount)) {
+        return;
+    }
+
+    memcpy(base, name, NET_NAME_SIZE);
+    base[NET_NAME_MAX] = '\0';
+    // More numbers than players are never needed, and each is one digit
+    for (int number = 2; number <= NET_PLAYER_MAX + 1 && number <= 9; number++) {
+        // A space and one digit
+        const char suffix[2] = {' ', (char)('0' + number)};
+        const size_t suffixLength = sizeof(suffix);
+        char candidate[NET_NAME_SIZE];
+        size_t baseLength = strlen(base);
+
+        if (baseLength + suffixLength > NET_NAME_MAX) {
+            baseLength = NET_NAME_MAX - suffixLength;
+        }
+
+        while (baseLength > 0 && base[baseLength - 1] == ' ') {
+            baseLength--;
+        }
+
+        memcpy(candidate, base, baseLength);
+        memcpy(candidate + baseLength, suffix, suffixLength);
+        candidate[baseLength + suffixLength] = '\0';
+        if (!IsNetNameTaken(candidate, taken, takenCount)) {
+            memcpy(name, candidate, NET_NAME_SIZE);
+            return;
+        }
+    }
+}
+
 // The game's frames a second
 #define FRAMES_PER_SECOND 30
 // The least input delay chosen, and the most, past which the game feels too

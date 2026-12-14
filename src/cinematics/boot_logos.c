@@ -160,7 +160,15 @@ void LeaveBootLogos(void) {
         ResetGameBoyTransfer(0);
         StartWipe(WIPE_OPENING);
     }
+#ifdef TARGET_PC
+    // Online, on to the title, and the menus, without the opening
+    else if (f_HasResetGameState &&
+        g_HasLoaderFinished == TRUE &&
+        g_ControllerCount != 0 &&
+        osPcGetMenuSkip() == 0) {
+#else
     else if (f_HasResetGameState && g_HasLoaderFinished == TRUE && g_ControllerCount != 0) {
+#endif
         g_Scene = SCENE_SWAPPING_MODULES;
         g_SceneModuleToUnload = MODULE_BOOT_LOGOS;
         g_NextScene = SCENE_OPENING;

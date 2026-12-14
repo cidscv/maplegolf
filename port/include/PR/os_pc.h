@@ -210,6 +210,14 @@ void osPcSetGameFrameHook(void (*hook)(void));
 void osPcSetGolferPort(int port);
 int osPcGetGolferPort(void);
 
+/* Online: the players that the game's own menus go to the character select
+   with, once, past the opening, the title and the player count, as every
+   game does the same; 0 for none. The platform sets it before the game
+   boots; the game takes it at the player count. */
+void osPcSetMenuSkip(int playerCount);
+int osPcGetMenuSkip(void);
+int osPcTakeMenuSkip(void);
+
 /* Tags that the game's display lists carry, in G_NOOP commands, for the
    port's renderer alone. Between the two, texture rectangles across the
    screen repeat their texture on into a wide screen's margins, as the

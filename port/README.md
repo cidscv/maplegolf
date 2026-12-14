@@ -298,7 +298,9 @@ machine, a local network, or a forwarded port.
 Multiplayer opens a page to host or join, which keeps what you type in
 the `[online]` settings for next time:
 
-- **Relay server**: the relay's `name` or `name:port`; empty for the one
+- **Relay server**: the relay's `name` or `name:port`, at port 27064
+  unless it says another, as a relay that you run yourself listens on by
+  default; empty for the one
   that the build was configured with, `-DMG64_DEFAULT_RELAY=RELAY[:PORT]`,
   `relay.norlandit.ca` unless configured otherwise, which the field
   suggests.
@@ -308,15 +310,23 @@ the `[online]` settings for next time:
   to 4 play.
 - **Your name** is what the others see in the lobby and in the game's
   messages: up to 16 letters, digits and punctuation. Empty, you're your
-  player number. `--name NAME` gives it on the command line.
+  player number. `--name NAME` gives it on the command line. A name that
+  another player in the lobby has already, whatever its letters' case,
+  gets a number: a second Mario is "Mario 2".
 - **Room code** and **Join a game** join a room; **Paste** takes a code
   from the clipboard. The lobby shows who's there until the host starts.
 - The lobby shows each player's ping, their round trip to the relay or
   the host, and the input delay that the game would start with.
 - **Advanced** sets the input delay, for a host: chosen from the pings as
   the game starts, by default, or a set number of frames. It also plays
-  without the relay: **Host on this port**, or the host's address and
-  **Join at this address**.
+  without the relay: **Host on this port**, 27064 by default, or the
+  host's address, as `address` or `address:port`, and **Join at this
+  address**.
+
+Once the host starts, every game goes past the opening, the title and the
+player count to the character select, with every player in the session,
+where each picks their character on their own controller. B there goes
+back to the player count, to continue a saved game, for one.
 
 If the game can't host or join, the page says why. **Cancel** or
 **Leave**, or Escape or B, leaves the lobby.
@@ -399,8 +409,14 @@ listens for the others' rather than sleeps. A host gives
 the relay 10 seconds to make its room, and a guest gives the relay or the
 host 10 seconds to answer.
 
-Every player needs the same build of the port and the same ROM: the host
-turns away a player whose differ. Everyone plays on the host's save, which
+Every player needs a build of the same code and the same ROM: the host
+turns away a player whose differ. The code is the game's, the port's and
+the build's, as a hash of their files that the build writes beside the
+version; the log's first line gives the first 8 digits, as
+`mariogolf64 0.9.0 (0214d5fc, code 1a2b3c4d)`. Builds of the same code
+from different commits, as when only the README changed, or on different
+machines, play together; a release's download and a build of its tag
+do. Everyone plays on the host's save, which
 the host sends as the game starts. What the game saves goes to the host's
 save alone; each other player's own save stays as it was.
 

@@ -405,6 +405,40 @@ static void TestChoosesWatchDelay(void) {
     EXPECT(ChooseWatchDelay(NET_INPUT_DELAY_MAX) == NET_INPUT_DELAY_MAX);
 }
 
+static void TestMakesNamesUnique(void) {
+    char taken[NET_PLAYER_MAX][NET_NAME_SIZE] = {"Mario", "mario 2", "", "Peach"};
+    char name[NET_NAME_SIZE];
+
+    // A name nobody has stays
+    strcpy(name, "Luigi");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 4);
+    EXPECT(strcmp(name, "Luigi") == 0);
+    // Whatever the case, the first number free
+    strcpy(name, "MARIO");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 4);
+    EXPECT(strcmp(name, "MARIO 3") == 0);
+    strcpy(name, "Peach");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 4);
+    EXPECT(strcmp(name, "Peach 2") == 0);
+    // Only the players given count
+    strcpy(name, "Peach");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 3);
+    EXPECT(strcmp(name, "Peach") == 0);
+    // No name stays none, though another player has none
+    name[0] = '\0';
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 4);
+    EXPECT(name[0] == '\0');
+    // A long name gives way to its number, without a space before it
+    strcpy(taken[0], "ABCDEFGHIJKLMNOP");
+    strcpy(name, "abcdefghijklmnop");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 1);
+    EXPECT(strcmp(name, "abcdefghijklmn 2") == 0);
+    strcpy(taken[0], "Toad Toad Toad X");
+    strcpy(name, "Toad Toad Toad X");
+    MakeNetNameUnique(name, (const char (*)[NET_NAME_SIZE])taken, 1);
+    EXPECT(strcmp(name, "Toad Toad Toad 2") == 0);
+}
+
 static void TestRefusesOthers(void) {
     static const uint8_t unknown[] = {99, 0, 0, 0};
     static const uint8_t shortInput[] = {NET_MESSAGE_INPUT, 0, 0, 0};
@@ -434,6 +468,7 @@ int main(void) {
     TestLeft();
     TestChoosesInputDelay();
     TestChoosesWatchDelay();
+    TestMakesNamesUnique();
     TestRefusesOthers();
     return ReportTestResults("net_protocol_test");
 }

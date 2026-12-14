@@ -317,6 +317,13 @@ void UpdateTitleScreen(void) {
                     pressedButtons |= g_ControllerStates[controllerIndex].pressedButtons;
                 }
 
+#ifdef TARGET_PC
+                // Online, on to the menus as if pressed
+                if (osPcGetMenuSkip() != 0) {
+                    pressedButtons |= START_BUTTON;
+                }
+#endif
+
                 if (pressedButtons & (A_BUTTON | START_BUTTON)) {
                     StartHudAnimation(HUD_ANIMATION_SPIRAL);
                     g_Scene = SCENE_SWAPPING_MODULES;

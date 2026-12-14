@@ -15,6 +15,8 @@ static u32 f_GameRequests;
 // What the game has told the platform of itself
 static u32 f_GameStatus;
 static int f_GolferPort = -1;
+// The players that the menus skip to the character select with, or 0
+static int f_MenuSkip;
 // The port's Game Boy Color golfers, which the platform sets before the game
 // boots
 static OSPcGolfer f_Golfers[OS_PC_GOLFER_COUNT];
@@ -81,6 +83,18 @@ void osPcSetGolferPort(int port) {
 
 int osPcGetGolferPort(void) {
     return __atomic_load_n(&f_GolferPort, __ATOMIC_ACQUIRE);
+}
+
+void osPcSetMenuSkip(int playerCount) {
+    __atomic_store_n(&f_MenuSkip, playerCount, __ATOMIC_RELEASE);
+}
+
+int osPcGetMenuSkip(void) {
+    return __atomic_load_n(&f_MenuSkip, __ATOMIC_ACQUIRE);
+}
+
+int osPcTakeMenuSkip(void) {
+    return __atomic_exchange_n(&f_MenuSkip, 0, __ATOMIC_ACQ_REL);
 }
 
 void osPcEndGameFrame(void) {

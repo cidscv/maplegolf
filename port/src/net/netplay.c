@@ -712,8 +712,18 @@ static bool HandleGatheringEvent(
                 f_Links[lobby->playerCount] = event->link;
                 lobby->roundTrips[lobby->playerCount] = -1;
                 SDL_strlcpy(lobby->names[lobby->playerCount], message.as.hello.name, NET_NAME_SIZE);
+                // Two players with one name couldn't be told apart
+                MakeNetNameUnique(
+                    lobby->names[lobby->playerCount],
+                    (const char (*)[NET_NAME_SIZE])lobby->names,
+                    lobby->playerCount
+                );
                 lobby->playerCount++;
-                SDL_Log("Online: player %d joined", lobby->playerCount);
+                SDL_Log(
+                    "Online: player %d joined, as \"%s\"",
+                    lobby->playerCount,
+                    lobby->names[lobby->playerCount - 1]
+                );
                 SendLobby(options, lobby);
             }
 
