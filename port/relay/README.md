@@ -18,11 +18,19 @@ Each release has the relay server's program for 64-bit x86 Linux,
 `mariogolf64-relay-VERSION-linux-x86_64`, which needs nothing installed: it's
 linked statically, C library and all. Beside it is its systemd service,
 `mariogolf64-relay.service`. Download it from the release's page
-and copy it to the server, or on the server, with the release's URL:
+and copy it to the server, or on the server, with the release's version,
+as the [releases page](https://github.com/cidscv/maplegolf/releases) gives
+it, for `VERSION`. The release's `SHA256SUMS.txt` checks the download, and
+`curl -f` stops, rather than save GitHub's error page, if the version has
+no release:
 
 ```sh
-curl -LO https://github.com/cidscv/maplegolf/releases/download/v0.8.1/mariogolf64-relay-v0.8.1-linux-x86_64
-sudo install -m 755 mariogolf64-relay-v0.8.1-linux-x86_64 /usr/local/bin/mariogolf64-relay
+VERSION=v0.10.1
+BASE=https://github.com/cidscv/maplegolf/releases/download/$VERSION
+curl -fLO "$BASE/mariogolf64-relay-$VERSION-linux-x86_64" &&
+    curl -fLO "$BASE/SHA256SUMS.txt" &&
+    sha256sum -c --ignore-missing SHA256SUMS.txt &&
+    sudo install -m 755 "mariogolf64-relay-$VERSION-linux-x86_64" /usr/local/bin/mariogolf64-relay
 ```
 
 ### Or build it
@@ -92,12 +100,17 @@ with; give `-DMG64_DEFAULT_RELAY=...` once to change it.
 
 ## Update it
 
-Install the new release's program over the old, and restart the service:
+Download and install the new release's program over the old, as above,
+with its `VERSION`, and restart the service:
 
 ```sh
-sudo install -m 755 mariogolf64-relay-v0.8.1-linux-x86_64 /usr/local/bin/mariogolf64-relay
 sudo systemctl restart mariogolf64-relay
+systemctl status mariogolf64-relay
 ```
+
+The status should say `active (running)`. `status=203/EXEC` means that
+the file installed isn't the program, as when a download saved an error
+page: download it again, as above.
 
 Rooms are held for a minute after their host's game goes, so that the
 players come back to them; a room nobody hosts for a minute closes. Games
