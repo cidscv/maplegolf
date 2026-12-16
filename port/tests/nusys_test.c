@@ -180,7 +180,8 @@ bool PcStartControllerCommand(
     int *answerLength,
     OSMesgQueue *queue
 ) {
-    const u32 address = ((u32)command[1] << 8 | command[2]) & ~0x1Fu;
+    // A block read's or write's address, which a status command hasn't got
+    const u32 address = (commandSize >= 3) ? (((u32)command[1] << 8 | command[2]) & ~0x1Fu) : 0;
 
     if (port != PAK_PORT) {
         return false;
