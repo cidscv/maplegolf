@@ -148,6 +148,9 @@ typedef struct Config {
     bool hasGbcGolfers;
     GolferConfig golfers[CONFIG_GOLFER_COUNT];
     PadBindings bindings;
+    // Controllers whose sticks have shapes of their own, in place of the
+    // bindings'; the unused ones have empty GUIDs
+    PadStickProfile sticks[PAD_STICK_PROFILE_MAX];
 } Config;
 
 // Told of each line that ParseConfig can't use, from 1, or 0 for the file
@@ -162,7 +165,8 @@ void SetDefaultGolfer(int slot, GolferConfig *golfer);
 // Reads the settings that the text gives into config, which keeps the
 // rest. A line that it can't use changes nothing, and goes to the handler,
 // which may be NULL; so does a stick whose dead zone the text leaves at or
-// past its full throw, whose shape then stays as it was. Returns how many
+// past its full throw, whose shape then stays as it was, for the bindings'
+// stick and each controller's own. Returns how many
 // problems it reported.
 int ParseConfig(
     const char *text,
@@ -175,5 +179,16 @@ int ParseConfig(
 // The text of every setting, which ParseConfig reads back the same, or
 // NULL when memory runs out; the caller frees it with SDL_free
 char *FormatConfig(const Config *config);
+
+// A controls profile's text, the [controls] section alone, which
+// ParseControlsProfile reads back the same, or NULL when memory runs out;
+// the caller frees it with SDL_free
+char *FormatControlsProfile(const PadBindings *bindings);
+
+// Reads a profile's controls, over the defaults, and how many of its lines
+// it couldn't use, counting a stick whose dead zone isn't less than its
+// full throw, which keeps the default stick, as ParseConfig does; gives
+// false only if the stick that it leaves can't be used
+bool ParseControlsProfile(const char *text, size_t size, PadBindings *bindings, int *problems);
 
 #endif

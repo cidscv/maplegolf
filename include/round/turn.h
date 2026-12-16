@@ -27,6 +27,10 @@ void UpdateTurns(void);
 // The controller port of the player taking their turn on a hole, or -1 in
 // the menus, between holes and on a computer's turn
 s32 FindPcGolferPort(void);
+
+// Whether this frame let the player turn the shot's aim; the frame's end
+// clears it
+extern Boolean g_IsPcAiming;
 #endif
 
 #endif

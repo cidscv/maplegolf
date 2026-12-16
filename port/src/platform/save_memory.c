@@ -174,3 +174,41 @@ void PcStoreSaveMemory(const u8 *image, u32 size) {
 
     SDL_UnlockMutex(f_Lock);
 }
+
+bool PcBackUpGameBoySave(const u8 *save, u32 size) {
+    char *directory = SDL_GetPrefPath(SAVE_ORGANIZATION, SAVE_APPLICATION);
+    char *path = NULL;
+    SDL_Time now = 0;
+    SDL_DateTime time;
+    bool isSaved = false;
+
+    if (directory == NULL || !SDL_GetCurrentTime(&now) || !SDL_TimeToDateTime(now, &time, true)) {
+        SDL_Log("Can't back up the Game Boy cartridge's save: %s", SDL_GetError());
+        SDL_free(directory);
+        return false;
+    }
+
+    if (SDL_asprintf(
+            &path,
+            "%sgameboy-save-backup-%04d%02d%02d-%02d%02d%02d.sav",
+            directory,
+            time.year,
+            time.month,
+            time.day,
+            time.hour,
+            time.minute,
+            time.second
+        ) > 0) {
+        isSaved = SDL_SaveFile(path, save, size);
+        if (isSaved) {
+            SDL_Log("Backed up the Game Boy cartridge's save to %s", path);
+        }
+        else {
+            SDL_Log("Can't back up the Game Boy cartridge's save to %s: %s", path, SDL_GetError());
+        }
+    }
+
+    SDL_free(path);
+    SDL_free(directory);
+    return isSaved;
+}

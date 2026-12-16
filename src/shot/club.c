@@ -4190,6 +4190,14 @@ void EnsurePcGameBoyGolfers(void) {
     for (slot = 0; slot != GAME_BOY_CHARACTER_COUNT; slot++) {
         if (g_GameBoyCharacters[slot].status != GAME_BOY_CHARACTER_STATUS_PRESENT) {
             FillPcGolfer(slot);
+            // A slot emptied after the clubs were built, as one that held a
+            // character from a cartridge, gets its golfer's clubs back
+            if (f_ArePcGolferClubsBuilt) {
+                Boolean isMiniGolf = g_GameState.isMiniGolf;
+
+                BuildPcGolferClubs(slot);
+                g_GameState.isMiniGolf = isMiniGolf;
+            }
         }
     }
 

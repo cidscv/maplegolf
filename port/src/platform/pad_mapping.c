@@ -12,6 +12,16 @@
 // The default stick's dead zone and full throw, out of PAD_AXIS_MAX
 #define DEFAULT_DEAD_ZONE 7000
 #define DEFAULT_FULL_THROW 30000
+#define DEFAULT_SLOW_STICK_PERCENT 40
+// A tenth of a degree a pixel
+#define DEFAULT_MOUSE_TURN 10
+// While aiming, a wheel's notch moves the camera as C buttons held for this
+// many of the game's frames: up, C Up and C Right, forward and up to look
+// down on the landing; down, C Down and C Left, back the same way
+#define DEFAULT_WHEEL_HOLD 4
+// The game's binary angle: a whole turn, and its hundredths of a degree
+#define BINARY_TURN 65536L
+#define HUNDREDTHS_TURN 36000L
 
 // A control and one of its default sources
 typedef struct DefaultBinding {
@@ -55,6 +65,12 @@ static const u16 f_ControlButtons[PAD_CONTROL_STICK_UP] = {
             PAD_SOURCE_AXIS_PLUS, (axis) \
         } \
     }
+#define MOUSE(control, input) \
+    { \
+        (control), { \
+            PAD_SOURCE_MOUSE, (input) \
+        } \
+    }
 #define AXIS_MINUS(control, axis) \
     { \
         (control), { \
@@ -65,9 +81,11 @@ static const u16 f_ControlButtons[PAD_CONTROL_STICK_UP] = {
 static const DefaultBinding f_DefaultBindings[] = {
     KEY(PAD_CONTROL_A, SDL_SCANCODE_X),
     BUTTON(PAD_CONTROL_A, SDL_GAMEPAD_BUTTON_SOUTH),
+    MOUSE(PAD_CONTROL_A, PAD_MOUSE_LEFT),
     KEY(PAD_CONTROL_B, SDL_SCANCODE_C),
     BUTTON(PAD_CONTROL_B, SDL_GAMEPAD_BUTTON_WEST),
     BUTTON(PAD_CONTROL_B, SDL_GAMEPAD_BUTTON_EAST),
+    MOUSE(PAD_CONTROL_B, PAD_MOUSE_RIGHT),
     KEY(PAD_CONTROL_Z, SDL_SCANCODE_Z),
     AXIS_PLUS(PAD_CONTROL_Z, SDL_GAMEPAD_AXIS_LEFT_TRIGGER),
     KEY(PAD_CONTROL_START, SDL_SCANCODE_RETURN),
@@ -78,13 +96,17 @@ static const DefaultBinding f_DefaultBindings[] = {
     BUTTON(PAD_CONTROL_R, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER),
     AXIS_PLUS(PAD_CONTROL_R, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER),
     KEY(PAD_CONTROL_C_UP, SDL_SCANCODE_I),
+    MOUSE(PAD_CONTROL_C_UP, PAD_MOUSE_WHEEL_UP),
     BUTTON(PAD_CONTROL_C_UP, SDL_GAMEPAD_BUTTON_NORTH),
     AXIS_MINUS(PAD_CONTROL_C_UP, SDL_GAMEPAD_AXIS_RIGHTY),
     KEY(PAD_CONTROL_C_DOWN, SDL_SCANCODE_K),
+    MOUSE(PAD_CONTROL_C_DOWN, PAD_MOUSE_WHEEL_DOWN),
     AXIS_PLUS(PAD_CONTROL_C_DOWN, SDL_GAMEPAD_AXIS_RIGHTY),
     KEY(PAD_CONTROL_C_LEFT, SDL_SCANCODE_J),
+    MOUSE(PAD_CONTROL_C_LEFT, PAD_MOUSE_WHEEL_DOWN),
     AXIS_MINUS(PAD_CONTROL_C_LEFT, SDL_GAMEPAD_AXIS_RIGHTX),
     KEY(PAD_CONTROL_C_RIGHT, SDL_SCANCODE_L),
+    MOUSE(PAD_CONTROL_C_RIGHT, PAD_MOUSE_WHEEL_UP),
     AXIS_PLUS(PAD_CONTROL_C_RIGHT, SDL_GAMEPAD_AXIS_RIGHTX),
     KEY(PAD_CONTROL_D_UP, SDL_SCANCODE_T),
     BUTTON(PAD_CONTROL_D_UP, SDL_GAMEPAD_BUTTON_DPAD_UP),
@@ -102,6 +124,7 @@ static const DefaultBinding f_DefaultBindings[] = {
     AXIS_MINUS(PAD_CONTROL_STICK_LEFT, SDL_GAMEPAD_AXIS_LEFTX),
     KEY(PAD_CONTROL_STICK_RIGHT, SDL_SCANCODE_RIGHT),
     AXIS_PLUS(PAD_CONTROL_STICK_RIGHT, SDL_GAMEPAD_AXIS_LEFTX),
+    KEY(PAD_CONTROL_STICK_SLOW, SDL_SCANCODE_LSHIFT),
 };
 
 // --- Bindings ---
@@ -122,6 +145,14 @@ void SetDefaultPadBindings(PadBindings *bindings) {
     bindings->stick.deadZone = DEFAULT_DEAD_ZONE;
     bindings->stick.fullThrow = DEFAULT_FULL_THROW;
     bindings->stick.range = PAD_STICK_RANGE_MAX;
+    bindings->slowStickPercent = DEFAULT_SLOW_STICK_PERCENT;
+    bindings->isMouseAiming = true;
+    bindings->mouseTurn = DEFAULT_MOUSE_TURN;
+    bindings->wheelHold = DEFAULT_WHEEL_HOLD;
+}
+
+u16 GetPadControlButton(PadControl control) {
+    return (control < PAD_CONTROL_STICK_UP) ? f_ControlButtons[control] : 0;
 }
 
 bool IsStickShapeValid(const StickShape *shape) {
@@ -173,6 +204,10 @@ static int MeasureSource(PadSource source, const HostPadState *host, const bool 
             return (source.code < SDL_arraysize(host->axes)) ?
                 SDL_clamp(-(int)host->axes[source.code], 0, PAD_AXIS_MAX) :
                 0;
+        case PAD_SOURCE_MOUSE:
+            return (source.code < PAD_MOUSE_INPUT_COUNT && (host->mouse & (1u << source.code))) ?
+                PAD_AXIS_MAX :
+                0;
         default:
             return 0;
     }
@@ -203,6 +238,17 @@ void MapHostStick(const StickShape *shape, int x, int y, s8 *stickX, s8 *stickY)
     float scale;
 
     SDL_assert(IsStickShapeValid(shape));
+    // An adapter's values come through each axis as it scaled them
+    if (shape->isOneToOne) {
+        const float scale = (float)PAD_STICK_RANGE_MAX / (float)PAD_AXIS_MAX;
+
+        *stickX =
+            (s8)SDL_clamp(SDL_lroundf(hostX * scale), -PAD_STICK_RANGE_MAX, PAD_STICK_RANGE_MAX);
+        *stickY =
+            (s8)SDL_clamp(SDL_lroundf(hostY * scale), -PAD_STICK_RANGE_MAX, PAD_STICK_RANGE_MAX);
+        return;
+    }
+
     if (length <= (float)shape->deadZone) {
         *stickX = 0;
         *stickY = 0;
@@ -214,6 +260,40 @@ void MapHostStick(const StickShape *shape, int x, int y, s8 *stickX, s8 *stickY)
     scale = SDL_min((length - (float)shape->deadZone) / span, 1.0f) * (float)shape->range / length;
     *stickX = (s8)SDL_lroundf(hostX * scale);
     *stickY = (s8)SDL_lroundf(hostY * scale);
+}
+
+s8 FindAimingStick(long turn) {
+    const long size = (turn < 0) ? -turn : turn;
+    long tilt;
+
+    // A tilt under 4 turns by half of itself; past it, by its square over 8
+    if (size < 2) {
+        tilt = size * 2;
+    }
+    else {
+        tilt = SDL_lroundf(SDL_sqrtf((float)size * 8.0f));
+        tilt = SDL_max(tilt, 4);
+    }
+
+    tilt = SDL_min(tilt, PAD_STICK_RANGE_MAX);
+    return (s8)((turn < 0) ? -tilt : tilt);
+}
+
+float FindMouseTurn(float pixels, int turn) {
+    return pixels * (float)turn * (float)BINARY_TURN / (float)HUNDREDTHS_TURN;
+}
+
+void MeasureHostStick(
+    const PadBindings *bindings,
+    const HostPadState *host,
+    const bool *keys,
+    int *x,
+    int *y
+) {
+    *x = MeasureControl(bindings, PAD_CONTROL_STICK_RIGHT, host, keys) -
+        MeasureControl(bindings, PAD_CONTROL_STICK_LEFT, host, keys);
+    *y = MeasureControl(bindings, PAD_CONTROL_STICK_UP, host, keys) -
+        MeasureControl(bindings, PAD_CONTROL_STICK_DOWN, host, keys);
 }
 
 void MapHostPad(
@@ -233,15 +313,21 @@ void MapHostPad(
     }
 
     pad->button = buttons;
-    MapHostStick(
-        &bindings->stick,
-        MeasureControl(bindings, PAD_CONTROL_STICK_RIGHT, host, keys) -
-            MeasureControl(bindings, PAD_CONTROL_STICK_LEFT, host, keys),
-        MeasureControl(bindings, PAD_CONTROL_STICK_UP, host, keys) -
-            MeasureControl(bindings, PAD_CONTROL_STICK_DOWN, host, keys),
-        &pad->stick_x,
-        &pad->stick_y
-    );
+    {
+        int x;
+        int y;
+
+        MeasureHostStick(bindings, host, keys, &x, &y);
+        MapHostStick(&bindings->stick, x, y, &pad->stick_x, &pad->stick_y);
+        // The slow stick tilts it only part of the way
+        if (MeasureControl(bindings, PAD_CONTROL_STICK_SLOW, host, keys) > PRESS_THRESHOLD) {
+            const int percent =
+                SDL_clamp(bindings->slowStickPercent, PAD_SLOW_STICK_MIN, PAD_SLOW_STICK_MAX);
+
+            pad->stick_x = (s8)((pad->stick_x * percent) / 100);
+            pad->stick_y = (s8)((pad->stick_y * percent) / 100);
+        }
+    }
     pad->errno = 0;
 }
 

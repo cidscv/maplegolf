@@ -6,9 +6,10 @@ add_library(mg64_nusys STATIC
     controllers.c
     graphics.c
     pi.c
+    transfer_pak.c
     scheduler.c
 )
 target_link_libraries(mg64_nusys
     PUBLIC mg64_port_internal
-    PRIVATE mg64_ultra mg64_port_warnings
+    PRIVATE mg64_ultra mg64_port_warnings SDL3::SDL3
 )

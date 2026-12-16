@@ -33,9 +33,66 @@ void ShutdownControllers(void);
 // place of the defaults; from the platform's thread
 void SetPadBindings(const PadBindings *bindings);
 
+// Gives the controllers whose sticks have shapes of their own, by their
+// GUIDs, PAD_STICK_PROFILE_MAX of them, the unused ones with empty GUIDs;
+// from the platform's thread
+void SetStickProfiles(const PadStickProfile *profiles);
+
+// What a controller would play now, by these bindings and its own stick,
+// or with id 0 the keyboard, for the settings menu to show, taking nothing
+// from the game. From the platform's thread.
+void PreviewController(uint32_t id, const PadBindings *bindings, OSContPad *pad);
+
+// Waits, up to the time, for each controller set to be read straight
+// through a raphnet adapter to answer, so that the game finds its Transfer
+// Pak as it starts; at once when there's none. From the platform's thread.
+void AwaitDirectReading(int timeoutMs);
+
+// Where a controller's stick is now, by the bindings, and where a shape
+// would put the N64's: id is its SDL joystick, or 0 for the first port's
+// gamepad, if any, with the keyboard. Gives false for an id that plays no
+// port. From the platform's thread.
+typedef struct StickReading {
+    int hostX; // From -PAD_AXIS_MAX to PAD_AXIS_MAX, with up positive
+    int hostY;
+    int stickX; // The N64's
+    int stickY;
+} StickReading;
+
+bool ReadControllerStick(uint32_t id, const StickShape *shape, StickReading *reading);
+
 // Takes a gamepad that SDL found into the first free port, or lets one go
 void ConnectGamepad(uint32_t instanceId);
 void DisconnectGamepad(uint32_t instanceId);
+
+// Logs what a controller that SDL found is, and keeps one that SDL has no
+// gamepad layout for open, for pad_setup.h's setup; or lets one go
+void ConnectJoystick(uint32_t instanceId);
+void DisconnectJoystick(uint32_t instanceId);
+
+// How a raphnet adapter set to be read straight fares
+typedef enum ControllerDirectState {
+    CONTROLLER_DIRECT_OFF, // It isn't set to be
+    CONTROLLER_DIRECT_READING, // Its controller answers
+    CONTROLLER_DIRECT_SILENT, // Its port is claimed, but nothing answers now
+    CONTROLLER_DIRECT_UNOPENED, // No adapter's port yet, which is tried for now and then
+} ControllerDirectState;
+
+// A connected controller, as the settings menu lists them
+typedef struct ControllerInfo {
+    uint32_t id; // SDL's joystick instance
+    int port; // The port it plays, or -1 for one without a layout
+    bool hasLayout; // Whether it plays as a gamepad
+    bool hasSavedLayout; // Whether the player's file lays it out
+    char name[64];
+    char guid[PAD_GUID_SIZE];
+    bool isRaphnet; // A raphnet adapter, which raphnet.h may read straight
+    int directState; // A ControllerDirectState
+} ControllerInfo;
+
+// The gamepads in the ports, in order, then the controllers without a
+// layout, up to max; from the platform's thread
+int ListControllers(ControllerInfo *controllers, int max);
 
 // Reads every port's controller, and starts or stops the rumble that the
 // game asked for since the last time
@@ -45,6 +102,18 @@ void UpdateControllers(void);
 // button until it's let go, and the presses it hasn't read yet, as when
 // the settings menu closes on a button that the game would take too
 void HoldBackHeldInputs(void);
+
+// Takes a mouse's event: its buttons and wheel play the first port, by the
+// bindings, and while it aims, its going across turns the aim
+void HandleMouseEvent(const SDL_Event *event);
+
+// Whether the bindings ask for the mouse to aim a turn's shot
+bool IsMouseAimingWanted(void);
+
+// Starts or stops the mouse's aiming, as the platform captures the mouse for
+// a turn's aim or lets it go: while it aims, the first port's stick turns
+// the aim as far as the mouse went across since the game last read it
+void SetMouseAiming(bool isAiming);
 
 // Takes a key's event, SDL_EVENT_KEY_DOWN or _UP, so that a key pressed and
 // let go between two updates still plays the first port at the next. The

@@ -38,6 +38,84 @@ static void TestStick(void) {
     EXPECT(x >= 38 && x <= 42);
 }
 
+// A one-to-one stick passes each N64 value through as an adapter scales it,
+// each axis whole to 80, without a dead zone, whatever its range, and each
+// axis on its own, so a corner stays a corner
+static void TestOneToOneStick(void) {
+    StickShape shape = f_Defaults.stick;
+    s8 x;
+    s8 y;
+
+    shape.isOneToOne = true;
+    shape.range = 40;
+    // raphnet's adapters give an N64 value v as 16000 + 200 v of 0 to 32000,
+    // which SDL spreads over its own axis
+    for (int v = -80; v <= 80; v++) {
+        const int host = (int)SDL_lroundf(((float)(16000 + 200 * v) / 32000.0f) * 65535.0f) - 32768;
+
+        MapHostStick(&shape, host, -host, &x, &y);
+        EXPECT(x == v && y == -v);
+    }
+
+    MapHostStick(&shape, AXIS_MAX, AXIS_MAX, &x, &y);
+    EXPECT(x == 80 && y == 80);
+}
+
+// The turn that the game makes of a tilt, as turn.c's TurnAim does
+static long TurnOf(int tilt) {
+    const int step = tilt / 2;
+    const int speed = SDL_abs(tilt / 4);
+
+    return (speed != 0) ? (long)step * speed : step;
+}
+
+// The slow stick tilts the stick part of the way, the mouse's buttons play
+// as keys do, and the aiming stick for a turn is the tilt whose turn comes
+// nearest it, the stick's right for a turn the same way
+static void TestSlowStickAndMouse(void) {
+    PadBindings bindings = f_Defaults;
+    HostPadState host;
+    OSContPad pad;
+    bool keys[SDL_SCANCODE_COUNT];
+
+    SDL_zero(host);
+    SDL_zeroa(keys);
+    keys[SDL_SCANCODE_RIGHT] = true;
+    MapHostPad(&bindings, &host, keys, &pad);
+    EXPECT(pad.stick_x == 80);
+    keys[SDL_SCANCODE_LSHIFT] = true;
+    MapHostPad(&bindings, &host, keys, &pad);
+    EXPECT(pad.stick_x == 32);
+    bindings.slowStickPercent = 25;
+    MapHostPad(&bindings, &host, keys, &pad);
+    EXPECT(pad.stick_x == 20);
+
+    // Left click is A, right click B, by default
+    SDL_zeroa(keys);
+    host.mouse = (1u << PAD_MOUSE_LEFT) | (1u << PAD_MOUSE_RIGHT);
+    MapHostPad(&f_Defaults, &host, keys, &pad);
+    EXPECT(pad.button == (A_BUTTON | B_BUTTON));
+
+    EXPECT(FindAimingStick(0) == 0);
+    for (long turn = -900; turn <= 900; turn += 7) {
+        const s8 tilt = FindAimingStick(turn);
+        const long made = TurnOf(tilt);
+
+        EXPECT((turn >= 0) == (tilt >= 0));
+        // No other tilt comes much nearer, within the reach of the stick
+        if (SDL_abs(tilt) < 80) {
+            for (int other = -80; other <= 80; other++) {
+                EXPECT(SDL_abs(TurnOf(other) - turn) + SDL_abs(tilt) + 2 >= SDL_abs(made - turn));
+            }
+        }
+    }
+
+    EXPECT(FindAimingStick(5000) == 80 && FindAimingStick(-5000) == -80);
+    // A tenth of a degree a pixel: 100 pixels, 10 degrees, of 65536 a turn
+    EXPECT_NEAR(FindMouseTurn(100.0f, 10), 1820.4f, 0.1f);
+    EXPECT_NEAR(FindMouseTurn(-100.0f, 10), -1820.4f, 0.1f);
+}
+
 static void TestPadButtons(void) {
     HostPadState host;
     OSContPad pad;
@@ -475,6 +553,8 @@ static void TestStickShapeLimits(void) {
 int main(void) {
     SetDefaultPadBindings(&f_Defaults);
     TestStick();
+    TestOneToOneStick();
+    TestSlowStickAndMouse();
     TestPadButtons();
     TestGameCubePad();
     TestKeyboard();

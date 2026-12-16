@@ -461,6 +461,21 @@ mg64_add_port_test(controllers_test
     LIBRARIES mg64_platform mg64_gpu mg64_gfx mg64_ultra SDL3::SDL3
 )
 
+mg64_add_port_test(pad_setup_test
+    SOURCES pad_setup_test.c
+    LIBRARIES mg64_platform mg64_gpu mg64_gfx mg64_ultra SDL3::SDL3
+)
+
+mg64_add_port_test(controls_profile_test
+    SOURCES controls_profile_test.c
+    LIBRARIES mg64_platform mg64_gpu mg64_gfx mg64_ultra SDL3::SDL3
+)
+
+mg64_add_port_test(raphnet_test
+    SOURCES raphnet_test.c
+    LIBRARIES mg64_platform mg64_gpu mg64_gfx mg64_ultra SDL3::SDL3
+)
+
 mg64_add_port_test(platform_test
     SOURCES platform_test.c
     LIBRARIES mg64_platform mg64_gpu mg64_gfx mg64_ultra SDL3::SDL3

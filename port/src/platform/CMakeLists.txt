@@ -10,6 +10,7 @@ target_include_directories(mg64_platform_headers INTERFACE "${CMAKE_CURRENT_SOUR
 add_library(mg64_platform STATIC
     config.c
     config_file.c
+    controls_profile.c
     input.c
     input_recorder.c
     input_script.c
@@ -17,6 +18,8 @@ add_library(mg64_platform STATIC
     log_file.c
     options.c
     pad_mapping.c
+    pad_setup.c
+    raphnet.c
     presenter.c
     rom_image.c
     save_memory.c

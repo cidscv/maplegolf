@@ -447,6 +447,173 @@ static void TestBackPressesB(void) {
     ShutdownControllers();
 }
 
+// A controller with a stick of its own plays by its shape, and the others
+// by the bindings'; the reading for the menu shapes it as asked
+static void TestControllerOwnStick(void) {
+    PadStickProfile profiles[PAD_STICK_PROFILE_MAX];
+    VirtualPad pads[2];
+    StickReading reading;
+    StickShape shape;
+    OSContPad pad;
+
+    AttachPad(&pads[0], false);
+    AttachPad(&pads[1], false);
+    InitControllers();
+    ConnectGamepad(pads[0].id);
+    ConnectGamepad(pads[1].id);
+    SDL_zeroa(profiles);
+    // Without a profile, the bindings' stick goes all the way. The virtual
+    // pads share a GUID, so the profile below shapes both; the second's is read
+    UpdateControllers();
+    EXPECT(SDL_SetJoystickVirtualAxis(pads[1].joystick, SDL_GAMEPAD_AXIS_LEFTX, 32767));
+    SDL_UpdateJoysticks();
+    UpdateControllers();
+    PcReadControllerPad(1, &pad);
+    EXPECT(pad.stick_x == 80);
+
+    SDL_GUIDToString(SDL_GetJoystickGUIDForID(pads[1].id), profiles[3].guid, PAD_GUID_SIZE);
+    {
+        PadBindings bindings;
+
+        SetDefaultPadBindings(&bindings);
+        profiles[3].shape = bindings.stick;
+    }
+
+    profiles[3].shape.range = 40;
+    SetStickProfiles(profiles);
+    UpdateControllers();
+    PcReadControllerPad(1, &pad);
+    EXPECT(pad.stick_x == 40);
+
+    // One-to-one takes the whole axis to 80, past the range
+    profiles[3].shape.isOneToOne = true;
+    SetStickProfiles(profiles);
+    UpdateControllers();
+    PcReadControllerPad(1, &pad);
+    EXPECT(pad.stick_x == 80);
+
+    // The menu's reading, by the shape that it asks
+    shape = profiles[3].shape;
+    shape.isOneToOne = false;
+    shape.range = 60;
+    EXPECT(ReadControllerStick(pads[1].id, &shape, &reading));
+    EXPECT(reading.hostX == 32767 && reading.hostY == 0);
+    EXPECT(reading.stickX == 60 && reading.stickY == 0);
+    EXPECT(!ReadControllerStick(0xFFFFFFF0u, &shape, &reading));
+
+    // A profile that can't shape a stick is dropped for the bindings'
+    profiles[3].shape.isOneToOne = false;
+    profiles[3].shape.deadZone = 30000;
+    profiles[3].shape.fullThrow = 20000;
+    SetStickProfiles(profiles);
+    UpdateControllers();
+    PcReadControllerPad(1, &pad);
+    EXPECT(pad.stick_x == 80);
+
+    SDL_zeroa(profiles);
+    SetStickProfiles(profiles);
+    ShutdownControllers();
+    DetachPad(&pads[0]);
+    DetachPad(&pads[1]);
+}
+
+static SDL_Event MakeMouseButton(Uint32 type, Uint8 button) {
+    SDL_Event event;
+
+    SDL_zero(event);
+    event.type = type;
+    event.button.button = button;
+    return event;
+}
+
+// The mouse's left click is A, even one let go between two updates; while
+// the mouse aims, its going across turns the aim by its stick, over as many
+// of the game's reads as the stick's reach takes, and by as much as the
+// mouse went; while it doesn't, its going counts for nothing
+static void TestMouse(void) {
+    PadBindings bindings;
+    SDL_Event event;
+    OSContPad pad;
+    long made = 0;
+
+    SetDefaultPadBindings(&bindings);
+    InitControllers();
+    SetPadBindings(&bindings);
+    event = MakeMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT);
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    EXPECT(ReadButtons(0) == A_BUTTON);
+    event = MakeMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT);
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    EXPECT(ReadButtons(0) == 0);
+    event = MakeMouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT);
+    HandleMouseEvent(&event);
+    event = MakeMouseButton(SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT);
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    EXPECT(ReadButtons(0) == B_BUTTON);
+
+    // 100 pixels at a tenth of a degree a pixel: 10 degrees, 1820 of the
+    // game's 65536 a turn
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.xrel = 100.0f;
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    PcReadControllerPad(0, &pad);
+    EXPECT(pad.stick_x == 0);
+    SetMouseAiming(true);
+    HandleMouseEvent(&event);
+    for (int read = 0; read < 10; read++) {
+        UpdateControllers();
+        PcReadControllerPad(0, &pad);
+        EXPECT(read != 0 || pad.stick_x == 80);
+        made +=
+            (pad.stick_x / 2) * ((SDL_abs(pad.stick_x / 4) != 0) ? SDL_abs(pad.stick_x / 4) : 1);
+    }
+
+    EXPECT(made >= 1816 && made <= 1824);
+    EXPECT(pad.stick_x == 0);
+    // Leftward, a little
+    event.motion.xrel = -3.0f;
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    PcReadControllerPad(0, &pad);
+    EXPECT(pad.stick_x < 0);
+    // While aiming, a notch of the wheel up holds C Up and C Right for 4 of
+    // the game's reads, and two notches down C Down and C Left for 8
+    SDL_zero(event);
+    event.type = SDL_EVENT_MOUSE_WHEEL;
+    event.wheel.y = 1.0f;
+    event.wheel.integer_y = 1;
+    event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
+    HandleMouseEvent(&event);
+    for (int read = 0; read < 6; read++) {
+        UpdateControllers();
+        EXPECT((ReadButtons(0) == (U_CBUTTONS | R_CBUTTONS)) == (read < 4));
+    }
+
+    event.wheel.y = -2.0f;
+    event.wheel.integer_y = -2;
+    HandleMouseEvent(&event);
+    for (int read = 0; read < 10; read++) {
+        UpdateControllers();
+        EXPECT((ReadButtons(0) == (D_CBUTTONS | L_CBUTTONS)) == (read < 8));
+    }
+
+    // Not aiming, a notch is one frame's press
+    SetMouseAiming(false);
+    event.wheel.y = 1.0f;
+    event.wheel.integer_y = 1;
+    HandleMouseEvent(&event);
+    UpdateControllers();
+    EXPECT(ReadButtons(0) == (U_CBUTTONS | R_CBUTTONS));
+    UpdateControllers();
+    EXPECT(ReadButtons(0) == 0);
+    ShutdownControllers();
+}
+
 int main(void) {
     char except[32];
 
@@ -467,6 +634,8 @@ int main(void) {
     TestTouchStick();
     TestTouchHidesForOtherController();
     TestBackPressesB();
+    TestControllerOwnStick();
+    TestMouse();
     SDL_Quit();
     return ReportTestResults("controllers_test");
 }

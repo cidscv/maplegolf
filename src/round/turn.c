@@ -1198,11 +1198,21 @@ void MoveAimCameraDistance(void) {
 // shot's heading with the D-pad, faster the longer it is held. While the
 // heading holds still, the scene is drawn from a saved frame, through two
 // framebuffers.
+#ifdef TARGET_PC
+// Whether this frame let the player turn the shot's aim, which the port's
+// mouse aiming plays only then
+Boolean g_IsPcAiming = FALSE;
+#endif
+
 void TurnAim(Boolean turnsLookBackHeading) {
     s32 stickX = g_TurnController.stickX;
     SignedBinaryAngle heading = g_CurrentShot.heading;
     s32 dpad;
     s32 dpadSpeed;
+
+#ifdef TARGET_PC
+    g_IsPcAiming = !turnsLookBackHeading;
+#endif
 
     if (g_ImpactPointState != IMPACT_POINT_OFF) {
         return;

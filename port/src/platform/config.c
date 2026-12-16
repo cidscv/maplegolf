@@ -13,6 +13,7 @@
 // How much of a line's key or value a problem quotes
 #define QUOTE_LIMIT 40
 #define PAD_PREFIX "pad:"
+#define MOUSE_PREFIX "mouse:"
 
 typedef enum SettingKind {
     SETTING_TEXT,
@@ -81,6 +82,19 @@ static const char *const f_ButtonNames[] = {
     "misc6",
 };
 SDL_COMPILE_TIME_ASSERT(button_names, SDL_arraysize(f_ButtonNames) == SDL_GAMEPAD_BUTTON_COUNT);
+
+// The mouse's buttons and wheel, in PadMouseInput's order
+static const char *const f_MouseNames[] = {
+    "left",
+    "middle",
+    "right",
+    "x1",
+    "x2",
+    "wheelup",
+    "wheeldown",
+};
+
+SDL_COMPILE_TIME_ASSERT(mouse_names, SDL_arraysize(f_MouseNames) == PAD_MOUSE_INPUT_COUNT);
 
 static const char *const f_AxisNames[] = {
     "leftx",
@@ -173,6 +187,55 @@ static const char *const f_GolferClubNames[] = {
         (section), "mishit", SETTING_INT, FIELD(golfers[index].mishit), -3, 4, NULL \
     }
 #define CONTROL(key, control) {"controls", (key), SETTING_CONTROL, (control), 0, 0, NULL}
+// A controller's own stick's section's settings, which the file has only
+// while a controller uses it
+#define STICK(section, index, comment) \
+    {(section), \
+        "controller", \
+        SETTING_TEXT, \
+        FIELD(sticks[index].guid), \
+        0, \
+        PAD_GUID_SIZE, \
+        (comment)}, \
+        {(section), "name", SETTING_TEXT, FIELD(sticks[index].name), 0, PAD_NAME_SIZE, NULL}, \
+        {(section), \
+            "dead_zone", \
+            SETTING_INT, \
+            FIELD(sticks[index].shape.deadZone), \
+            0, \
+            PAD_AXIS_MAX - 1, \
+            NULL}, \
+        {(section), \
+            "full_throw", \
+            SETTING_INT, \
+            FIELD(sticks[index].shape.fullThrow), \
+            1, \
+            PAD_AXIS_MAX, \
+            NULL}, \
+        {(section), \
+            "range", \
+            SETTING_INT, \
+            FIELD(sticks[index].shape.range), \
+            1, \
+            PAD_STICK_RANGE_MAX, \
+            NULL}, \
+        {(section), \
+            "one_to_one", \
+            SETTING_BOOL, \
+            FIELD(sticks[index].shape.isOneToOne), \
+            0, \
+            0, \
+            NULL}, \
+    { \
+        (section), "raphnetraw", SETTING_BOOL, FIELD(sticks[index].readsDirectly), 0, 0, NULL \
+    }
+#define STICK_COMMENT \
+    "A controller's own stick, in place of the [controls] stick's: the\n" \
+    "controller's SDL GUID, as the log names it; its name, for you to know\n" \
+    "it; its dead zone, full throw and range, as there; and one_to_one, true\n" \
+    "to pass an N64 adapter's own stick values through, each axis whole to\n" \
+    "80, which ignores those three; and raphnetraw, true to read a raphnet\n" \
+    "adapter's N64 controller straight, buttons and stick, past the bindings"
 
 static const Setting f_Settings[] = {
     {"game",
@@ -414,6 +477,7 @@ static const Setting f_Settings[] = {
     CONTROL("stick_down", PAD_CONTROL_STICK_DOWN),
     CONTROL("stick_left", PAD_CONTROL_STICK_LEFT),
     CONTROL("stick_right", PAD_CONTROL_STICK_RIGHT),
+    CONTROL("stick_slow", PAD_CONTROL_STICK_SLOW),
     {"controls",
         "stick_dead_zone",
         SETTING_INT,
@@ -436,12 +500,55 @@ static const Setting f_Settings[] = {
         1,
         PAD_STICK_RANGE_MAX,
         "How far the N64's stick goes all the way, from 1 to 80"},
+    {"controls",
+        "slow_stick_tilt",
+        SETTING_INT,
+        FIELD(bindings.slowStickPercent),
+        PAD_SLOW_STICK_MIN,
+        PAD_SLOW_STICK_MAX,
+        "The stick's tilt while stick_slow is held, as a percentage"},
+    {"controls",
+        "mouse_aim",
+        SETTING_BOOL,
+        FIELD(bindings.isMouseAiming),
+        0,
+        0,
+        "Whether the mouse, going left and right, aims a turn's shot"},
+    {"controls",
+        "mouse_aim_speed",
+        SETTING_INT,
+        FIELD(bindings.mouseTurn),
+        PAD_MOUSE_TURN_MIN,
+        PAD_MOUSE_TURN_MAX,
+        "How far it turns the aim for each pixel, in hundredths of a degree"},
+    {"controls",
+        "mouse_wheel_hold",
+        SETTING_INT,
+        FIELD(bindings.wheelHold),
+        PAD_WHEEL_HOLD_MIN,
+        PAD_WHEEL_HOLD_MAX,
+        "While aiming, the game's frames for which each of the mouse wheel's\n"
+        "notches holds its control, as for C Up and C Down to move the camera"},
+    STICK("stick1", 0, STICK_COMMENT),
+    STICK("stick2", 1, STICK_COMMENT),
+    STICK("stick3", 2, STICK_COMMENT),
+    STICK("stick4", 3, STICK_COMMENT),
+    STICK("stick5", 4, STICK_COMMENT),
+    STICK("stick6", 5, STICK_COMMENT),
+    STICK("stick7", 6, STICK_COMMENT),
+    STICK("stick8", 7, STICK_COMMENT),
 };
+
+SDL_COMPILE_TIME_ASSERT(stick_sections, PAD_STICK_PROFILE_MAX == 8);
 
 static const char f_FileComment[] =
     "Mario Golf's settings. Lines that start with # are comments. The game\n"
     "rewrites this file to remember its window, keeping the settings but not\n"
     "comments of your own.";
+
+static const char f_ProfileComment[] =
+    "A controls profile of Mario Golf's: the [controls] section of its\n"
+    "settings, which the settings menu's Controls page saves and loads.";
 
 static const char f_ControlsComment[] =
     "Each N64 control takes up to 4 sources, separated by commas: a key by\n"
@@ -449,7 +556,9 @@ static const char f_ControlsComment[] =
     "(pad:south, pad:east, pad:west, pad:north, pad:start, pad:back,\n"
     "pad:leftshoulder, pad:rightshoulder, pad:dpup, pad:leftstick, ...), or\n"
     "pad:, + or -, and a gamepad axis, for one half of it (pad:-lefty,\n"
-    "pad:+righttrigger). An empty value unbinds the control.";
+    "pad:+righttrigger); or mouse: and left, middle, right, x1, x2, wheelup\n"
+    "or wheeldown. An empty value unbinds the control. stick_slow, held, tilts\n"
+    "the stick only part of the way.";
 
 // --- Settings ---
 
@@ -496,6 +605,10 @@ void SetDefaultConfig(Config *config) {
     SDL_memcpy(config->golfers, f_DefaultGolfers, sizeof(config->golfers));
     config->inputDelay = CONFIG_DEFAULT_INPUT_DELAY;
     SetDefaultPadBindings(&config->bindings);
+    // A controller's own stick starts as the bindings' does
+    for (int i = 0; i < PAD_STICK_PROFILE_MAX; i++) {
+        config->sticks[i].shape = config->bindings.stick;
+    }
 }
 
 static void *SettingField(Config *config, const Setting *setting) {
@@ -675,6 +788,19 @@ static bool ParsePadSource(Span span, PadSource *source) {
     size_t i;
     int index;
 
+    if (span.length > SDL_strlen(MOUSE_PREFIX) &&
+        SDL_strncasecmp(span.start, MOUSE_PREFIX, SDL_strlen(MOUSE_PREFIX)) == 0) {
+        const Span mouse = {
+            span.start + SDL_strlen(MOUSE_PREFIX),
+            span.length - SDL_strlen(MOUSE_PREFIX)
+        };
+
+        index = FindName(mouse, f_MouseNames, (int)SDL_arraysize(f_MouseNames));
+        source->kind = PAD_SOURCE_MOUSE;
+        source->code = (uint16_t)index;
+        return index >= 0;
+    }
+
     if (span.length > prefixLength && SDL_strncasecmp(span.start, PAD_PREFIX, prefixLength) == 0) {
         Span pad = {span.start + prefixLength, span.length - prefixLength};
 
@@ -833,6 +959,7 @@ int ParseConfig(
     void *context
 ) {
     const StickShape stickBefore = config->bindings.stick;
+    PadStickProfile sticksBefore[PAD_STICK_PROFILE_MAX];
     const char *end = text + size;
     const char *next = text;
     Span section = {NULL, 0};
@@ -841,6 +968,7 @@ int ParseConfig(
     int line = 0;
 
     SDL_assert((text != NULL || size == 0) && config != NULL);
+    SDL_memcpy(sticksBefore, config->sticks, sizeof(sticksBefore));
     while (next < end) {
         const char *lineEnd = memchr(next, '\n', (size_t)(end - next));
         Span span;
@@ -909,6 +1037,19 @@ int ParseConfig(
             "The stick's dead zone must be less than its full throw",
             (Span) {"", 0}
         );
+    }
+
+    for (int i = 0; i < PAD_STICK_PROFILE_MAX; i++) {
+        if (config->sticks[i].guid[0] != '\0' && !IsStickShapeValid(&config->sticks[i].shape)) {
+            config->sticks[i] = sticksBefore[i];
+            problems += ReportProblem(
+                handler,
+                context,
+                0,
+                "A controller's stick's dead zone must be less than its full throw",
+                (Span) {"", 0}
+            );
+        }
     }
 
     return problems;
@@ -1009,6 +1150,10 @@ static void AppendPadSource(TextBuilder *builder, PadSource source) {
                 f_AxisNames[source.code]
             );
             break;
+        case PAD_SOURCE_MOUSE:
+            SDL_assert(source.code < SDL_arraysize(f_MouseNames));
+            AppendText(builder, MOUSE_PREFIX "%s", f_MouseNames[source.code]);
+            break;
         default:
             break;
     }
@@ -1068,7 +1213,24 @@ static void AppendSettingValue(TextBuilder *builder, const Setting *setting, con
     }
 }
 
-char *FormatConfig(const Config *config) {
+// Whether a setting belongs to a controller's stick that no controller uses
+static bool IsUnusedStickSetting(const Setting *setting, const Config *config) {
+    const char *section = setting->section;
+    int index;
+
+    if (SDL_strncmp(section, "stick", 5) != 0 ||
+        section[5] < '1' ||
+        section[5] > '8' ||
+        section[6] != '\0') {
+        return false;
+    }
+
+    index = section[5] - '1';
+    return config->sticks[index].guid[0] == '\0';
+}
+
+// The settings, or only one section's when only is not NULL, after a comment
+static char *FormatSettings(const Config *config, const char *only, const char *comment) {
     TextBuilder builder;
     const char *section = "";
     size_t keyEnd;
@@ -1078,9 +1240,14 @@ char *FormatConfig(const Config *config) {
     builder.capacity = 4096;
     builder.length = 0;
     builder.text = SDL_malloc(builder.capacity);
-    AppendComment(&builder, f_FileComment);
+    AppendComment(&builder, comment);
     for (i = 0; i < SDL_arraysize(f_Settings); i++) {
         const Setting *setting = &f_Settings[i];
+
+        if (IsUnusedStickSetting(setting, config) ||
+            (only != NULL && SDL_strcmp(setting->section, only) != 0)) {
+            continue;
+        }
 
         if (SDL_strcmp(setting->section, section) != 0) {
             section = setting->section;
@@ -1106,4 +1273,32 @@ char *FormatConfig(const Config *config) {
     }
 
     return builder.text;
+}
+
+char *FormatConfig(const Config *config) {
+    return FormatSettings(config, NULL, f_FileComment);
+}
+
+char *FormatControlsProfile(const PadBindings *bindings) {
+    Config config;
+
+    SDL_assert(bindings != NULL);
+    SetDefaultConfig(&config);
+    config.bindings = *bindings;
+    return FormatSettings(&config, "controls", f_ProfileComment);
+}
+
+bool ParseControlsProfile(const char *text, size_t size, PadBindings *bindings, int *problems) {
+    Config config;
+    int count;
+
+    SDL_assert(bindings != NULL);
+    SetDefaultConfig(&config);
+    count = ParseConfig(text, size, &config, NULL, NULL);
+    if (problems != NULL) {
+        *problems = count;
+    }
+
+    *bindings = config.bindings;
+    return IsStickShapeValid(&bindings->stick);
 }

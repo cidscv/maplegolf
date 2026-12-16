@@ -21,6 +21,13 @@ constexpr float MENU_HEIGHT_SHARE = 0.75f;
 // How dark the game behind the menu goes
 constexpr float DIMMING_ALPHA = 0.55f;
 
+// Whose input a binding waits for
+enum CaptureDevice {
+    CAPTURE_ANY,
+    CAPTURE_KEYS,
+    CAPTURE_PADS
+};
+
 struct Menu {
     bool isReady;
     bool isOpen;
@@ -43,6 +50,36 @@ struct Menu {
     MenuBindings defaultBindings;
     // The control that the next key, button or push binds, or -1
     int capturedControl;
+    // Whether the capture takes the place of the control's binding of the
+    // same kind of device, and the source's on other controls, rather than
+    // adding to them; and whether it goes on to the next control after
+    bool isReplacing;
+    bool isBindingAll;
+    int heldAxis; // An axis that the capture took, until it's let go, or -1
+    // The controls profiles, which the page lists again when due
+    char profiles[MENU_PROFILE_MAX][MENU_PROFILE_NAME_SIZE];
+    int profileCount;
+    bool isProfileListDue;
+    int chosenProfile; // In profiles, or -1
+    char profileName[MENU_PROFILE_NAME_SIZE]; // Typed to save as
+    bool isDeleteAsked;
+    char profileNotice[128];
+    // The platform's controllers and their setup, if it gave them
+    MenuControllerCalls controllerCalls;
+    bool hasControllerCalls;
+    // A controller whose layout the player forgot, by name, or empty
+    char forgottenName[64];
+    // The controller whose stick the Controls page shapes, or 0 for every
+    // controller's and the keyboard's
+    uint32_t stickController;
+    bool isStickFull; // A controller's own stick found no room
+    uint32_t device; // The Controls page's controller, or 0 for the keyboard
+    bool isDeviceDue; // To choose the first controller as the page opens
+    CaptureDevice captureDevice;
+    bool isTesting; // The controls play the page's picture alone
+    double startHeldSince; // Start held while testing, from when, or 0
+    bool hasWindow; // Else it draws offscreen, as for a picture of it
+    bool isControlsPageDue; // To open on the Controls page
     float scale; // The scale that the style was last sized for
     ImGuiStyle baseStyle;
 };
@@ -355,7 +392,12 @@ const char *const CONTROL_NAMES[MENU_CONTROL_COUNT] = {
     "Stick Down",
     "Stick Left",
     "Stick Right",
+    "Slow stick",
 };
+
+// The mouse's wheel's turns, in the menu's mouse sources
+constexpr uint16_t MOUSE_WHEEL_UP = 5;
+constexpr uint16_t MOUSE_WHEEL_DOWN = 6;
 
 // How far an axis has to go for a push to bind it
 constexpr int CAPTURE_AXIS_THRESHOLD = MENU_AXIS_MAX / 2;
@@ -436,31 +478,112 @@ void NameSource(const MenuSource &source, char *name, size_t size) {
         case MENU_SOURCE_AXIS_MINUS:
             SDL_strlcpy(name, AxisName(source.code, source.kind == MENU_SOURCE_AXIS_PLUS), size);
             break;
+        case MENU_SOURCE_MOUSE: {
+            static const char *const MOUSE_NAMES[] = {
+                "Left click",
+                "Middle click",
+                "Right click",
+                "Mouse button 4",
+                "Mouse button 5",
+                "Wheel up",
+                "Wheel down",
+            };
+
+            SDL_strlcpy(
+                name,
+                (source.code < SDL_arraysize(MOUSE_NAMES)) ? MOUSE_NAMES[source.code] : "Mouse",
+                size
+            );
+            break;
+        }
         default:
             name[0] = '\0';
             break;
     }
 }
 
-// Binds a source to the control being captured, after its others, or in
-// place of its last if it has no room; one that it has already stays as is
+// Whether a source is the keyboard's or the mouse's, rather than a pad's
+bool IsKeySource(const MenuSource &source) {
+    return source.kind == MENU_SOURCE_KEY || source.kind == MENU_SOURCE_MOUSE;
+}
+
+// Takes a source off a control, closing up its others after it
+void RemoveSource(MenuSource *sources, int index) {
+    for (int i = index; i < MENU_SOURCES_PER_CONTROL - 1; i++) {
+        sources[i] = sources[i + 1];
+    }
+
+    sources[MENU_SOURCES_PER_CONTROL - 1] = {MENU_SOURCE_NONE, 0};
+}
+
+// Ends a capture, or one of a run of them through every control
+void EndCapture() {
+    f_Menu.capturedControl = -1;
+    f_Menu.isBindingAll = false;
+}
+
+// Binds a source to the control being captured. Replacing, it first takes
+// the source off every other control, and the control's sources of the
+// same kind of device off it; adding, it goes after the control's others,
+// or in place of its last if it has no room, and one that it has already
+// stays as is. A run through every control then goes on to the next.
 void BindCaptured(MenuSource source) {
-    MenuSource *sources = f_Menu.settings.bindings.sources[f_Menu.capturedControl];
+    MenuBindings *bindings = &f_Menu.settings.bindings;
+    const int control = f_Menu.capturedControl;
+    MenuSource *sources = bindings->sources[control];
     int i;
 
-    f_Menu.capturedControl = -1;
-    for (i = 0; i < MENU_SOURCES_PER_CONTROL; i++) {
-        if (sources[i].kind == source.kind && sources[i].code == source.code) {
-            return;
-        }
+    if (f_Menu.isReplacing) {
+        for (int other = 0; other < MENU_CONTROL_COUNT; other++) {
+            MenuSource *otherSources = bindings->sources[other];
 
-        if (sources[i].kind == MENU_SOURCE_NONE) {
+            for (i = MENU_SOURCES_PER_CONTROL - 1; i >= 0; i--) {
+                const bool isSame =
+                    otherSources[i].kind == source.kind && otherSources[i].code == source.code;
+                const bool isSameDevice = otherSources[i].kind != MENU_SOURCE_NONE &&
+                    IsKeySource(otherSources[i]) == IsKeySource(source);
+
+                if ((other != control && isSame) || (other == control && isSameDevice)) {
+                    RemoveSource(otherSources, i);
+                }
+            }
+        }
+    }
+
+    for (i = 0; i < MENU_SOURCES_PER_CONTROL; i++) {
+        if ((sources[i].kind == source.kind && sources[i].code == source.code) ||
+            sources[i].kind == MENU_SOURCE_NONE) {
             break;
         }
     }
 
     sources[SDL_min(i, MENU_SOURCES_PER_CONTROL - 1)] = source;
     f_Menu.hasChanges = true;
+    if (f_Menu.isBindingAll && control + 1 < MENU_N64_CONTROL_COUNT) {
+        f_Menu.capturedControl = control + 1;
+    }
+    else {
+        EndCapture();
+    }
+}
+
+// Goes past the control being captured, in a run through every control
+void SkipCapturedControl() {
+    if (f_Menu.isBindingAll && f_Menu.capturedControl + 1 < MENU_N64_CONTROL_COUNT) {
+        f_Menu.capturedControl++;
+    }
+    else {
+        EndCapture();
+    }
+}
+
+// Starts capturing a control's binding
+void StartCapture(int control, bool isReplacing, bool isBindingAll) {
+    f_Menu.captureDevice = (f_Menu.device == 0) ? CAPTURE_KEYS : CAPTURE_PADS;
+    f_Menu.capturedControl = control;
+    f_Menu.isReplacing = isReplacing;
+    f_Menu.isBindingAll = isBindingAll;
+    f_Menu.heldAxis = -1;
 }
 
 // Takes an event as the source to bind, while one is being captured.
@@ -475,7 +598,12 @@ bool CaptureSource(const SDL_Event *event) {
             }
 
             if (event->key.scancode == SDL_SCANCODE_ESCAPE) {
-                f_Menu.capturedControl = -1;
+                EndCapture();
+                return true;
+            }
+
+            // A controller's binding takes no key
+            if (f_Menu.captureDevice == CAPTURE_PADS) {
                 return true;
             }
 
@@ -483,10 +611,29 @@ bool CaptureSource(const SDL_Event *event) {
             source.code = (uint16_t)event->key.scancode;
             break;
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            // The keyboard's binding takes no controller's
+            if (f_Menu.captureDevice == CAPTURE_KEYS) {
+                return true;
+            }
+
             source.kind = MENU_SOURCE_BUTTON;
             source.code = event->gbutton.button;
             break;
         case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            if (f_Menu.captureDevice == CAPTURE_KEYS) {
+                return true;
+            }
+
+            // An axis that the last capture took binds nothing more until
+            // it's let go, so a stick held a moment doesn't bind twice
+            if (event->gaxis.axis == f_Menu.heldAxis) {
+                if (SDL_abs(event->gaxis.value) < CAPTURE_AXIS_THRESHOLD / 2) {
+                    f_Menu.heldAxis = -1;
+                }
+
+                return true;
+            }
+
             if (event->gaxis.value > CAPTURE_AXIS_THRESHOLD) {
                 source.kind = MENU_SOURCE_AXIS_PLUS;
             }
@@ -498,6 +645,30 @@ bool CaptureSource(const SDL_Event *event) {
             }
 
             source.code = event->gaxis.axis;
+            f_Menu.heldAxis = event->gaxis.axis;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            // A click on the menu's own buttons is the menu's, as to cancel
+            if (f_Menu.captureDevice == CAPTURE_PADS ||
+                event->button.button < SDL_BUTTON_LEFT ||
+                event->button.button > SDL_BUTTON_X2 ||
+                (event->button.button == SDL_BUTTON_LEFT && ImGui::IsAnyItemHovered())) {
+                return false;
+            }
+
+            source.kind = MENU_SOURCE_MOUSE;
+            source.code = (uint16_t)(event->button.button - SDL_BUTTON_LEFT);
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (f_Menu.captureDevice == CAPTURE_PADS || event->wheel.y == 0.0f) {
+                return false;
+            }
+
+            source.kind = MENU_SOURCE_MOUSE;
+            source.code =
+                ((event->wheel.y > 0.0f) == (event->wheel.direction == SDL_MOUSEWHEEL_NORMAL)) ?
+                MOUSE_WHEEL_UP :
+                MOUSE_WHEEL_DOWN;
             break;
         case SDL_EVENT_KEY_UP:
         case SDL_EVENT_TEXT_INPUT:
@@ -511,90 +682,1205 @@ bool CaptureSource(const SDL_Event *event) {
     return true;
 }
 
-void LayOutControls(MenuSettings *settings) {
-    MenuBindings *bindings = &settings->bindings;
-    int deadZone = (bindings->deadZone * 100 + (MENU_AXIS_MAX / 2)) / MENU_AXIS_MAX;
-    int control;
+// The bindings of a control, as the player knows them, or "(none)"
+void DescribeControl(const MenuBindings *bindings, int control, char *text, size_t size) {
+    const MenuSource *sources = bindings->sources[control];
 
-    ImGui::TextWrapped(
-        "The keyboard and the first controller play player 1. Add binds the next key, "
-        "button or push of a stick or trigger; Escape cancels."
-    );
-    // At the top, where it's found at once, as a mistake may make the
-    // controls hard to use
-    if (ImGui::Button("Reset the controls to their defaults")) {
-        *bindings = f_Menu.defaultBindings;
-        f_Menu.capturedControl = -1;
-        f_Menu.hasChanges = true;
+    text[0] = '\0';
+    for (int i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE; i++) {
+        char name[64];
+
+        NameSource(sources[i], name, sizeof(name));
+        if (text[0] != '\0') {
+            SDL_strlcat(text, ", ", size);
+        }
+
+        SDL_strlcat(text, name, size);
     }
 
-    ImGui::Spacing();
-    if (ImGui::BeginTable(
-            "controls",
-            3,
-            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg
-        )) {
-        ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.22f);
-        ImGui::TableSetupColumn("Bound to", ImGuiTableColumnFlags_WidthStretch, 0.58f);
-        ImGui::TableSetupColumn("Change", ImGuiTableColumnFlags_WidthStretch, 0.2f);
-        for (control = 0; control < MENU_CONTROL_COUNT; control++) {
-            MenuSource *sources = bindings->sources[control];
-            char text[256] = "";
-            int i;
+    if (text[0] == '\0') {
+        SDL_strlcpy(text, "(none)", size);
+    }
+}
 
-            ImGui::PushID(control);
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(CONTROL_NAMES[control]);
-            ImGui::TableNextColumn();
-            if (f_Menu.capturedControl == control) {
-                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press a key or button...");
-            }
-            else {
-                for (i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE;
-                    i++) {
-                    char name[64];
+// The same, of the keyboard's bindings alone, or the controllers'
+void DescribeDeviceControl(
+    const MenuBindings *bindings,
+    int control,
+    bool isKeyboard,
+    char *text,
+    size_t size
+) {
+    const MenuSource *sources = bindings->sources[control];
 
-                    NameSource(sources[i], name, sizeof(name));
-                    if (i != 0) {
-                        SDL_strlcat(text, ", ", sizeof(text));
-                    }
+    text[0] = '\0';
+    for (int i = 0; i < MENU_SOURCES_PER_CONTROL && sources[i].kind != MENU_SOURCE_NONE; i++) {
+        char name[64];
 
-                    SDL_strlcat(text, name, sizeof(text));
-                }
+        if (IsKeySource(sources[i]) != isKeyboard) {
+            continue;
+        }
 
-                ImGui::TextWrapped("%s", (text[0] != '\0') ? text : "(none)");
-            }
+        NameSource(sources[i], name, sizeof(name));
+        if (text[0] != '\0') {
+            SDL_strlcat(text, ", ", size);
+        }
 
-            ImGui::TableNextColumn();
-            if (ImGui::SmallButton("Add")) {
-                f_Menu.capturedControl = control;
-            }
+        SDL_strlcat(text, name, size);
+    }
 
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Clear")) {
-                SDL_zeroa(bindings->sources[control]);
-                f_Menu.hasChanges = true;
+    if (text[0] == '\0') {
+        SDL_strlcpy(text, "(none)", size);
+    }
+}
+
+// --- The Controls page ---
+//
+// One controller at a time, the keyboard or a pad, chosen at the top: its
+// picture, which lights up as it plays and takes a click to change a
+// binding, and for a pad its stick; then the profiles, and every binding
+// in a table. Words are few, with more in tooltips.
+
+int ToPercent(int value) {
+    return (value * 100 + (MENU_AXIS_MAX / 2)) / MENU_AXIS_MAX;
+}
+
+int FromPercent(int percent) {
+    return (percent * MENU_AXIS_MAX) / 100;
+}
+
+// A controller's own stick in the settings, by its GUID, or -1
+int FindMenuStick(const MenuSettings *settings, const char *guid) {
+    for (int i = 0; i < MENU_STICK_MAX; i++) {
+        if (settings->sticks[i].controller[0] != '\0' &&
+            SDL_strcasecmp(settings->sticks[i].controller, guid) == 0) {
+            return i;
+        }
+    }
+
+    return -1;
+}
+
+// A "(?)" after the last item, whose tooltip says more
+void Explain(const char *text) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("(?)");
+    if (ImGui::BeginItemTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 24.0f);
+        ImGui::TextUnformatted(text);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+}
+
+// The controllers connected, and the one that the page shows, or null for
+// the keyboard
+struct Devices {
+    MenuController list[MENU_CONTROLLER_MAX];
+    int count;
+    const MenuController *chosen;
+};
+
+void FindDevices(Devices &devices) {
+    devices.count = f_Menu.hasControllerCalls ?
+        f_Menu.controllerCalls.list(devices.list, MENU_CONTROLLER_MAX) :
+        0;
+    devices.chosen = nullptr;
+    for (int i = 0; i < devices.count; i++) {
+        if (devices.list[i].id == f_Menu.device) {
+            devices.chosen = &devices.list[i];
+        }
+    }
+
+    // A controller that went away gives the page to the keyboard
+    if (devices.chosen == nullptr) {
+        f_Menu.device = 0;
+    }
+}
+
+void StopTesting() {
+    f_Menu.isTesting = false;
+    f_Menu.startHeldSince = 0.0;
+}
+
+void ChooseDevice(uint32_t id) {
+    if (f_Menu.device != id) {
+        f_Menu.device = id;
+        EndCapture();
+        StopTesting();
+    }
+}
+
+void DeviceLabel(const MenuController &controller, char *label, size_t size) {
+    if (controller.port >= 0) {
+        SDL_snprintf(label, size, "%s (player %d)", controller.name, controller.port + 1);
+    }
+    else {
+        SDL_snprintf(label, size, "%s (not set up)", controller.name);
+    }
+}
+
+// The controller to show, and what's to be done with its layout
+void LayOutDevicePicker(Devices &devices) {
+    const MenuControllerCalls &calls = f_Menu.controllerCalls;
+    char label[96];
+
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Controller");
+    ImGui::SameLine();
+    if (devices.chosen != nullptr) {
+        DeviceLabel(*devices.chosen, label, sizeof(label));
+    }
+    else {
+        SDL_strlcpy(label, "Keyboard", sizeof(label));
+    }
+
+    // Wide enough for its name
+    ImGui::SetNextItemWidth(SDL_clamp(
+        ImGui::CalcTextSize(label).x + ImGui::GetFrameHeight() * 2.0f,
+        ImGui::GetFontSize() * 12.0f,
+        ImGui::GetContentRegionAvail().x * 0.6f
+    ));
+
+    if (ImGui::BeginCombo("##controller", label)) {
+        if (ImGui::Selectable("Keyboard", devices.chosen == nullptr)) {
+            ChooseDevice(0);
+        }
+
+        for (int i = 0; i < devices.count; i++) {
+            DeviceLabel(devices.list[i], label, sizeof(label));
+            ImGui::PushID((int)devices.list[i].id);
+            if (ImGui::Selectable(label, devices.chosen == &devices.list[i])) {
+                ChooseDevice(devices.list[i].id);
             }
 
             ImGui::PopID();
         }
 
-        ImGui::EndTable();
+        ImGui::EndCombo();
+    }
+
+    Explain(
+        "The keyboard and the first controller play player 1; each other controller "
+        "plays the next player. The bindings of the controllers are shared; each "
+        "controller's stick settings are its own."
+    );
+    if (devices.chosen == nullptr) {
+        return;
+    }
+
+    // Only a controller that the game doesn't know is set up, by pressing
+    // each control; one that it knows changes by its bindings alone, which
+    // a layout of its own would make name other buttons than its own
+    if (devices.chosen->port < 0) {
+        ImGui::SameLine();
+        if (ImGui::Button("Set up")) {
+            EndCapture();
+            StopTesting();
+            f_Menu.forgottenName[0] = '\0';
+            calls.beginSetup(devices.chosen->id);
+        }
+
+        ImGui::SetItemTooltip("Press each N64 control on this controller in turn");
+    }
+
+    if (devices.chosen->hasSavedLayout) {
+        ImGui::SameLine();
+        if (ImGui::Button("Forget its layout")) {
+            SDL_strlcpy(f_Menu.forgottenName, devices.chosen->name, sizeof(f_Menu.forgottenName));
+            calls.forgetLayout(devices.chosen->id);
+        }
+
+        ImGui::SetItemTooltip(
+            "Its buttons go back to their own names when the game next starts. A layout "
+            "of its own renames them, so the bindings may name other buttons than you'd "
+            "think."
+        );
+    }
+}
+
+// --- The controller's picture ---
+
+constexpr float PICTURE_ASPECT = 0.74f;
+const ImU32 OUTLINE = IM_COL32(235, 235, 240, 255);
+const ImU32 BODY = IM_COL32(44, 46, 54, 255);
+const ImU32 GREY = IM_COL32(200, 200, 208, 255);
+const ImU32 BLUE = IM_COL32(90, 130, 255, 255);
+const ImU32 GREEN = IM_COL32(80, 200, 110, 255);
+const ImU32 YELLOW = IM_COL32(245, 200, 50, 255);
+const ImU32 RED = IM_COL32(240, 80, 80, 255);
+const ImU32 PULSE = IM_COL32(255, 200, 60, 255);
+
+// The outline of an N64 controller, clockwise from the top's middle, as
+// shares of the picture's width and height: the top with its shoulders,
+// then the right, middle and left handles
+const ImVec2 OUTLINE_POINTS[] = {
+    {0.50f, 0.13f},
+    {0.63f, 0.11f},
+    {0.76f, 0.07f},
+    {0.87f, 0.08f},
+    {0.95f, 0.15f},
+    {0.985f, 0.28f},
+    {0.975f, 0.43f},
+    {0.955f, 0.62f},
+    {0.93f, 0.83f},
+    {0.885f, 0.92f},
+    {0.83f, 0.89f},
+    {0.80f, 0.74f},
+    {0.765f, 0.57f},
+    {0.69f, 0.51f},
+    {0.625f, 0.57f},
+    {0.615f, 0.79f},
+    {0.585f, 0.95f},
+    {0.50f, 0.99f},
+    {0.415f, 0.95f},
+    {0.385f, 0.79f},
+    {0.375f, 0.57f},
+    {0.31f, 0.51f},
+    {0.235f, 0.57f},
+    {0.20f, 0.74f},
+    {0.17f, 0.89f},
+    {0.115f, 0.92f},
+    {0.07f, 0.83f},
+    {0.045f, 0.62f},
+    {0.025f, 0.43f},
+    {0.015f, 0.28f},
+    {0.05f, 0.15f},
+    {0.13f, 0.08f},
+    {0.24f, 0.07f},
+    {0.37f, 0.11f},
+};
+
+// A smooth closed curve through the points, as Catmull-Rom splines do
+void SmoothOutline(ImDrawList *draw, ImVec2 origin, float width, float height) {
+    const int count = (int)(sizeof(OUTLINE_POINTS) / sizeof(OUTLINE_POINTS[0]));
+    constexpr int STEPS = 8;
+
+    for (int i = 0; i < count; i++) {
+        const ImVec2 &p0 = OUTLINE_POINTS[(i + count - 1) % count];
+        const ImVec2 &p1 = OUTLINE_POINTS[i];
+        const ImVec2 &p2 = OUTLINE_POINTS[(i + 1) % count];
+        const ImVec2 &p3 = OUTLINE_POINTS[(i + 2) % count];
+
+        for (int step = 0; step < STEPS; step++) {
+            const float t = (float)step / STEPS;
+            const float t2 = t * t;
+            const float t3 = t2 * t;
+            const float x = 0.5f *
+                ((2.0f * p1.x) + (-p0.x + p2.x) * t +
+                    (2.0f * p0.x - 5.0f * p1.x + 4.0f * p2.x - p3.x) * t2 +
+                    (-p0.x + 3.0f * p1.x - 3.0f * p2.x + p3.x) * t3);
+            const float y = 0.5f *
+                ((2.0f * p1.y) + (-p0.y + p2.y) * t +
+                    (2.0f * p0.y - 5.0f * p1.y + 4.0f * p2.y - p3.y) * t2 +
+                    (-p0.y + 3.0f * p1.y - 3.0f * p2.y + p3.y) * t3);
+
+            draw->PathLineTo(ImVec2(origin.x + x * width, origin.y + y * height));
+        }
+    }
+}
+
+// A control's place on the picture: its center, as shares of the picture's
+// width and height, and its size, as a share of the width
+enum SpotShape {
+    SPOT_ROUND,
+    SPOT_ARM,
+    SPOT_SHOULDER,
+    SPOT_Z,
+    SPOT_ARROW
+};
+
+struct Spot {
+    int control;
+    float x;
+    float y;
+    float size;
+    SpotShape shape;
+    ImU32 color;
+    const char *label;
+};
+
+// The D-pad's middle, and the half width of its arms, as a share of the
+// picture's width
+constexpr float D_PAD_X = 0.17f;
+constexpr float D_PAD_Y = 0.315f;
+constexpr float D_PAD_ARM = 0.02f;
+
+const Spot SPOTS[] = {
+    {MENU_CONTROL_L, 0.17f, 0.035f, 0.075f, SPOT_SHOULDER, GREY, "L"},
+    {MENU_CONTROL_R, 0.83f, 0.035f, 0.075f, SPOT_SHOULDER, GREY, "R"},
+    {MENU_CONTROL_Z, 0.50f, 0.87f, 0.035f, SPOT_Z, GREY, "Z"},
+    {MENU_CONTROL_START, 0.50f, 0.30f, 0.022f, SPOT_ROUND, RED, "S"},
+    {MENU_CONTROL_B, 0.735f, 0.33f, 0.029f, SPOT_ROUND, GREEN, "B"},
+    {MENU_CONTROL_A, 0.785f, 0.445f, 0.034f, SPOT_ROUND, BLUE, "A"},
+    {MENU_CONTROL_C_UP, 0.875f, 0.215f, 0.021f, SPOT_ROUND, YELLOW, nullptr},
+    {MENU_CONTROL_C_DOWN, 0.875f, 0.395f, 0.021f, SPOT_ROUND, YELLOW, nullptr},
+    {MENU_CONTROL_C_LEFT, 0.83f, 0.305f, 0.021f, SPOT_ROUND, YELLOW, nullptr},
+    {MENU_CONTROL_C_RIGHT, 0.92f, 0.305f, 0.021f, SPOT_ROUND, YELLOW, nullptr},
+    {MENU_CONTROL_D_UP,
+        D_PAD_X,
+        D_PAD_Y - D_PAD_ARM * 2.0f / PICTURE_ASPECT,
+        D_PAD_ARM,
+        SPOT_ARM,
+        GREY,
+        nullptr},
+    {MENU_CONTROL_D_DOWN,
+        D_PAD_X,
+        D_PAD_Y + D_PAD_ARM * 2.0f / PICTURE_ASPECT,
+        D_PAD_ARM,
+        SPOT_ARM,
+        GREY,
+        nullptr},
+    {MENU_CONTROL_D_LEFT, D_PAD_X - D_PAD_ARM * 2.0f, D_PAD_Y, D_PAD_ARM, SPOT_ARM, GREY, nullptr},
+    {MENU_CONTROL_D_RIGHT, D_PAD_X + D_PAD_ARM * 2.0f, D_PAD_Y, D_PAD_ARM, SPOT_ARM, GREY, nullptr},
+    {MENU_CONTROL_STICK_UP, 0.50f, 0.455f, 0.014f, SPOT_ARROW, GREY, nullptr},
+    {MENU_CONTROL_STICK_DOWN, 0.50f, 0.765f, 0.014f, SPOT_ARROW, GREY, nullptr},
+    {MENU_CONTROL_STICK_LEFT, 0.415f, 0.61f, 0.014f, SPOT_ARROW, GREY, nullptr},
+    {MENU_CONTROL_STICK_RIGHT, 0.585f, 0.61f, 0.014f, SPOT_ARROW, GREY, nullptr},
+};
+
+constexpr float STICK_X = 0.50f;
+constexpr float STICK_Y = 0.61f;
+constexpr float STICK_GATE = 0.052f;
+
+ImVec2 ArrowDirection(int control) {
+    switch (control) {
+        case MENU_CONTROL_C_UP:
+        case MENU_CONTROL_STICK_UP:
+        case MENU_CONTROL_D_UP:
+            return ImVec2(0.0f, -1.0f);
+        case MENU_CONTROL_C_DOWN:
+        case MENU_CONTROL_STICK_DOWN:
+        case MENU_CONTROL_D_DOWN:
+            return ImVec2(0.0f, 1.0f);
+        case MENU_CONTROL_C_LEFT:
+        case MENU_CONTROL_STICK_LEFT:
+        case MENU_CONTROL_D_LEFT:
+            return ImVec2(-1.0f, 0.0f);
+        default:
+            return ImVec2(1.0f, 0.0f);
+    }
+}
+
+void DrawTriangle(ImDrawList *draw, ImVec2 center, ImVec2 direction, float size, ImU32 color) {
+    const ImVec2 side(-direction.y, direction.x);
+
+    draw->AddTriangleFilled(
+        ImVec2(center.x + direction.x * size, center.y + direction.y * size),
+        ImVec2(
+            center.x - direction.x * size * 0.6f + side.x * size * 0.8f,
+            center.y - direction.y * size * 0.6f + side.y * size * 0.8f
+        ),
+        ImVec2(
+            center.x - direction.x * size * 0.6f - side.x * size * 0.8f,
+            center.y - direction.y * size * 0.6f - side.y * size * 0.8f
+        ),
+        color
+    );
+}
+
+// What a spot shows: lit while pressed, outlined under the pointer, and
+// pulsing while it waits for its binding
+enum SpotState {
+    SPOT_PRESSED = 1,
+    SPOT_HOVERED = 2,
+    SPOT_WAITING = 4
+};
+
+void DrawSpot(ImDrawList *draw, const Spot &spot, ImVec2 center, float width, int state) {
+    const float size = spot.size * width;
+    const bool isPressed = (state & SPOT_PRESSED) != 0;
+    const ImU32 edge = isPressed ? IM_COL32(255, 255, 255, 255) : spot.color;
+    const ImU32 fill = isPressed ? spot.color : IM_COL32(0, 0, 0, 0);
+    const float thickness = SDL_max(1.5f, width * 0.0035f);
+    ImVec2 min(center.x - size, center.y - size);
+    ImVec2 max(center.x + size, center.y + size);
+
+    switch (spot.shape) {
+        case SPOT_ROUND:
+            if (isPressed) {
+                draw->AddCircleFilled(center, size, fill, 32);
+            }
+
+            draw->AddCircle(center, size, edge, 32, thickness);
+            break;
+        case SPOT_ARM:
+            // The cross's outline is the D-pad's; an arm lights alone
+            if (isPressed) {
+                draw->AddRectFilled(min, max, fill);
+            }
+            break;
+        case SPOT_Z:
+            min = ImVec2(center.x - size, center.y - size * 0.55f);
+            max = ImVec2(center.x + size, center.y + size * 0.55f);
+            if (isPressed) {
+                draw->AddRectFilled(min, max, fill, size * 0.25f);
+            }
+
+            draw->AddRect(min, max, edge, size * 0.25f, thickness);
+            break;
+        case SPOT_SHOULDER:
+            // Drawn behind the body, before it
+            break;
+        case SPOT_ARROW:
+            DrawTriangle(draw, center, ArrowDirection(spot.control), size, edge);
+            break;
+    }
+
+    if (spot.control >= MENU_CONTROL_C_UP && spot.control <= MENU_CONTROL_C_RIGHT) {
+        DrawTriangle(
+            draw,
+            center,
+            ArrowDirection(spot.control),
+            size * 0.5f,
+            isPressed ? IM_COL32(30, 30, 30, 255) : spot.color
+        );
+    }
+
+    if (spot.label != nullptr) {
+        const ImVec2 text = ImGui::CalcTextSize(spot.label);
+
+        draw->AddText(
+            ImVec2(center.x - text.x * 0.5f, center.y - text.y * 0.5f),
+            isPressed ? IM_COL32(20, 20, 20, 255) : spot.color,
+            spot.label
+        );
+    }
+
+    if (state & (SPOT_HOVERED | SPOT_WAITING)) {
+        const float pulse = 0.5f + 0.5f * SDL_sinf((float)ImGui::GetTime() * 6.0f);
+        const ImU32 ring = (state & SPOT_WAITING) ?
+            IM_COL32(255, 200, 60, (int)(110 + 145 * pulse)) :
+            IM_COL32(255, 255, 255, 150);
+        const float reach = (spot.shape == SPOT_SHOULDER) ? size * 1.15f : size * 1.55f;
+
+        draw->AddCircle(center, reach, ring, 32, thickness);
+    }
+}
+
+// The picture: the outline, filled; the stick's gate and where it is; and
+// each control, as a button to change it
+int LayOutPicture(const MenuPadView &view, bool isUsable, float width) {
+    const float height = width * PICTURE_ASPECT;
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float thickness = SDL_max(2.0f, width * 0.005f);
+    int hovered = -1;
+
+    // The shoulders, behind the body, which hides their lower half
+    for (const Spot &spot : SPOTS) {
+        if (spot.shape == SPOT_SHOULDER) {
+            const float x = origin.x + spot.x * width;
+            const float half = spot.size * width;
+            const ImVec2 min(x - half, origin.y + spot.y * height - half * 0.45f);
+            const ImVec2 max(x + half, origin.y + 0.16f * height);
+            const bool isPressed = (view.pressedControls & (1u << spot.control)) != 0;
+
+            draw->AddRectFilled(min, max, isPressed ? spot.color : BODY, half * 0.4f);
+            draw->AddRect(min, max, OUTLINE, half * 0.4f, thickness);
+        }
+    }
+
+    SmoothOutline(draw, origin, width, height);
+    draw->PathFillConcave(BODY);
+    SmoothOutline(draw, origin, width, height);
+    draw->PathStroke(OUTLINE, thickness, ImDrawFlags_Closed);
+    // The D-pad's cross
+    {
+        const float arm = D_PAD_ARM * width;
+        const float reach = arm * 3.0f;
+        const ImVec2 c(origin.x + D_PAD_X * width, origin.y + D_PAD_Y * height);
+        const ImVec2 cross[] = {
+            {c.x - arm, c.y - reach},
+            {c.x + arm, c.y - reach},
+            {c.x + arm, c.y - arm},
+            {c.x + reach, c.y - arm},
+            {c.x + reach, c.y + arm},
+            {c.x + arm, c.y + arm},
+            {c.x + arm, c.y + reach},
+            {c.x - arm, c.y + reach},
+            {c.x - arm, c.y + arm},
+            {c.x - reach, c.y + arm},
+            {c.x - reach, c.y - arm},
+            {c.x - arm, c.y - arm},
+        };
+
+        draw->AddPolyline(cross, 12, GREY, thickness * 0.8f, ImDrawFlags_Closed);
+    }
+    // The stick's octagonal gate, and the stick
+    {
+        const ImVec2 center(origin.x + STICK_X * width, origin.y + STICK_Y * height);
+        const float gate = STICK_GATE * width;
+        const float reach = gate * 0.55f / (float)MENU_STICK_RANGE_MAX;
+
+        draw->AddNgon(center, gate, IM_COL32(150, 150, 160, 255), 8, thickness * 0.75f);
+        draw->AddCircleFilled(
+            ImVec2(center.x + (float)view.stickX * reach, center.y - (float)view.stickY * reach),
+            gate * 0.45f,
+            IM_COL32(210, 210, 220, 255),
+            24
+        );
+    }
+
+    ImGui::BeginDisabled(!isUsable);
+    for (const Spot &spot : SPOTS) {
+        const ImVec2 center(origin.x + spot.x * width, origin.y + spot.y * height);
+        const float half = SDL_max(spot.size * width * 1.2f, ImGui::GetFontSize() * 0.55f);
+        int state = 0;
+
+        ImGui::PushID(spot.control);
+        ImGui::SetCursorScreenPos(ImVec2(center.x - half, center.y - half));
+        if (ImGui::InvisibleButton("##spot", ImVec2(half * 2.0f, half * 2.0f)) &&
+            !f_Menu.isTesting) {
+            StartCapture(spot.control, true, false);
+        }
+
+        if (isUsable && (ImGui::IsItemHovered() || ImGui::IsItemFocused())) {
+            hovered = spot.control;
+            state |= SPOT_HOVERED;
+        }
+
+        ImGui::PopID();
+        state |= (view.pressedControls & (1u << spot.control)) ? SPOT_PRESSED : 0;
+        state |= (f_Menu.capturedControl == spot.control) ? SPOT_WAITING : 0;
+        DrawSpot(draw, spot, center, width, state);
+    }
+
+    ImGui::EndDisabled();
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(ImVec2(width, height));
+    return hovered;
+}
+
+// --- Beside the picture ---
+
+// A controller's setup, while it waits for each control
+void LayOutSetupSteps(const MenuControllerSetup &setup) {
+    ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press %s", CONTROL_NAMES[setup.control]);
+    ImGui::TextDisabled("on %s (%d of %d)", setup.name, setup.control + 1, MENU_CONTROL_COUNT);
+    if (ImGui::Button("Skip")) {
+        f_Menu.controllerCalls.skipStep();
+    }
+
+    ImGui::SetItemTooltip("For a control that the controller hasn't got");
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel")) {
+        f_Menu.controllerCalls.cancelSetup();
+    }
+}
+
+// What the picture's controls are bound to, what's waited for, and what
+// can be done
+void LayOutPictureSide(
+    MenuSettings *settings,
+    const Devices &devices,
+    const MenuControllerSetup &setup,
+    const MenuPadView &view,
+    int hovered
+) {
+    MenuBindings *bindings = &settings->bindings;
+    const bool isKeyboard = devices.chosen == nullptr;
+
+    if (setup.status == MENU_SETUP_WAITING) {
+        LayOutSetupSteps(setup);
+        return;
+    }
+
+    if (!isKeyboard && devices.chosen->port < 0) {
+        ImGui::TextWrapped("The game doesn't know this controller yet.");
+        if (ImGui::Button("Set it up")) {
+            f_Menu.controllerCalls.beginSetup(devices.chosen->id);
+        }
+
+        return;
+    }
+
+    if (setup.status != MENU_SETUP_IDLE && setup.message[0] != '\0') {
+        ImGui::TextDisabled("%s", setup.message);
+    }
+
+    if (f_Menu.forgottenName[0] != '\0') {
+        ImGui::TextDisabled("Its usual layout comes back at the next start.");
+    }
+
+    if (f_Menu.isTesting) {
+        // Start held a moment, as well as Escape or a click, ends the test
+        if (view.pressedControls & (1u << MENU_CONTROL_START)) {
+            if (f_Menu.startHeldSince == 0.0) {
+                f_Menu.startHeldSince = ImGui::GetTime();
+            }
+            else if (ImGui::GetTime() - f_Menu.startHeldSince > 1.0) {
+                StopTesting();
+            }
+        }
+        else {
+            f_Menu.startHeldSince = 0.0;
+        }
+
+        ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.55f, 1.0f), "Testing");
+        ImGui::TextWrapped("The menu ignores the controller meanwhile.");
+        ImGui::TextDisabled("Hold Start, or press Escape, to stop.");
+        if (ImGui::Button("Stop testing")) {
+            StopTesting();
+        }
+
+        return;
+    }
+
+    if (f_Menu.capturedControl >= 0) {
+        ImGui::TextColored(
+            ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+            "Press the %s for %s",
+            isKeyboard ? "key, mouse button or wheel" : "button or stick",
+            CONTROL_NAMES[f_Menu.capturedControl]
+        );
+        if (f_Menu.isBindingAll) {
+            ImGui::TextDisabled("%d of %d", f_Menu.capturedControl + 1, MENU_N64_CONTROL_COUNT);
+            if (ImGui::Button("Skip")) {
+                SkipCapturedControl();
+            }
+
+            ImGui::SameLine();
+        }
+
+        if (ImGui::Button("Cancel")) {
+            EndCapture();
+        }
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("or Escape");
+        return;
+    }
+
+    if (hovered >= 0) {
+        char text[256];
+
+        DescribeDeviceControl(bindings, hovered, isKeyboard, text, sizeof(text));
+        ImGui::Text("%s", CONTROL_NAMES[hovered]);
+        ImGui::TextWrapped("%s", text);
+        ImGui::TextDisabled("Click to change");
+    }
+    else {
+        ImGui::TextDisabled("Click a control to change it");
     }
 
     ImGui::Spacing();
-    if (BeginSettingsTable("stick")) {
-        BeginRow("Stick dead zone");
-        // The dead zone stays short of the stick's full throw
+    if (ImGui::Button("Test")) {
+        f_Menu.isTesting = true;
+        f_Menu.startHeldSince = 0.0;
+    }
+
+    ImGui::SetItemTooltip("Try your controls: they light up here and don't move the menu");
+    ImGui::SameLine();
+    if (ImGui::Button("Bind all")) {
+        StartCapture(0, true, true);
+    }
+
+    ImGui::SetItemTooltip("Asks for each control in turn, from A to the stick's right");
+    ImGui::SameLine();
+    if (ImGui::Button("Defaults")) {
+        *bindings = f_Menu.defaultBindings;
+        EndCapture();
+        f_Menu.hasChanges = true;
+    }
+
+    ImGui::SetItemTooltip("Puts every binding, the keyboard's and the controllers', back");
+}
+
+// --- The stick ---
+
+// The stick's settings for a pad, from its own, or else every controller's,
+// which change into its own when changed
+void LayOutStick(MenuSettings *settings, const MenuController &chosen) {
+    MenuBindings *bindings = &settings->bindings;
+    int slot = FindMenuStick(settings, chosen.guid);
+    MenuStickShape shape = (slot >= 0) ?
+        settings->sticks[slot].shape :
+        MenuStickShape {bindings->deadZone, bindings->fullThrow, bindings->range, false};
+    bool readsDirectly = slot >= 0 && settings->sticks[slot].readsDirectly;
+    const bool wasDirect = readsDirectly;
+    const float viewSize = ImGui::GetFontSize() * 8.0f;
+    const float tableWidth = SDL_max(
+        ImGui::GetContentRegionAvail().x - viewSize - ImGui::GetStyle().ItemSpacing.x * 4.0f,
+        ImGui::GetFontSize() * 16.0f
+    );
+    int deadZone = ToPercent(shape.deadZone);
+    int fullThrow = ToPercent(shape.fullThrow);
+    bool isChanged = false;
+    MenuStickReading reading = {};
+    const bool hasReading = f_Menu.controllerCalls.readStick(chosen.id, &shape, &reading);
+    const ImVec2 corner = ImGui::GetCursorScreenPos();
+
+    ImGui::SeparatorText("Stick");
+    if (ImGui::BeginTable(
+            "stick",
+            2,
+            ImGuiTableFlags_SizingStretchProp,
+            ImVec2(tableWidth, 0.0f)
+        )) {
+        ImGui::TableSetupColumn("Setting", ImGuiTableColumnFlags_WidthStretch, 0.35f);
+        ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 0.65f);
+        ImGui::BeginDisabled(shape.isOneToOne || readsDirectly);
+        BeginRow("Dead zone");
         if (ImGui::SliderInt("##dead zone", &deadZone, 0, 50, "%d%%")) {
-            bindings->deadZone = SDL_min((deadZone * MENU_AXIS_MAX) / 100, bindings->fullThrow - 1);
-            f_Menu.hasChanges = true;
+            shape.deadZone = SDL_min(FromPercent(deadZone), shape.fullThrow - 1);
+            isChanged = true;
+        }
+
+        ImGui::SetItemTooltip("How far the stick goes before it moves at all");
+        BeginRow("Sensitivity");
+        if (ImGui::SliderInt("##full throw", &fullThrow, 50, 100, "Full at %d%%")) {
+            shape.fullThrow = SDL_clamp(FromPercent(fullThrow), shape.deadZone + 1, MENU_AXIS_MAX);
+            isChanged = true;
+        }
+
+        ImGui::SetItemTooltip(
+            "How far you push for a full tilt: less is more sensitive, for a stick that "
+            "doesn't reach its edge"
+        );
+        BeginRow("Range");
+        if (ImGui::SliderInt("##range", &shape.range, 1, MENU_STICK_RANGE_MAX, "%d")) {
+            isChanged = true;
+        }
+
+        ImGui::SetItemTooltip("The game's stick at full tilt; a real N64 stick reaches about 80");
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(readsDirectly);
+        BeginRow("1:1");
+        isChanged = ImGui::Checkbox("##one to one", &shape.isOneToOne) || isChanged;
+        ImGui::SetItemTooltip(
+            "For an adapter of a real N64 controller, such as raphnet's: its stick's own "
+            "values, without a dead zone or any shaping"
+        );
+        ImGui::EndDisabled();
+        if (chosen.isRaphnet) {
+            BeginRow("Read directly");
+            isChanged = ImGui::Checkbox("##raphnetraw", &readsDirectly) || isChanged;
+            ImGui::SetItemTooltip(
+                "raphnetraw: the game reads the N64 controller through the adapter itself, "
+                "exactly as a real N64 would, past the bindings, and finds a Transfer Pak"
+            );
+            if (wasDirect) {
+                ImGui::SameLine();
+                switch (chosen.directState) {
+                    case MENU_DIRECT_READING:
+                        ImGui::TextColored(ImVec4(0.45f, 0.9f, 0.55f, 1.0f), "reading");
+                        break;
+                    case MENU_DIRECT_SILENT:
+                        ImGui::TextDisabled("no answer");
+                        ImGui::SetItemTooltip("Is an N64 controller plugged into the adapter?");
+                        break;
+                    default:
+                        ImGui::TextDisabled("not yet");
+                        ImGui::SetItemTooltip(
+                            "The game tries again every few seconds; mariogolf64.log says why. "
+                            "On Linux it needs a udev rule (see the README)."
+                        );
+                        break;
+                }
+            }
         }
 
         ImGui::EndTable();
     }
+
+    // A change gives the controller its own stick, starting from every
+    // controller's
+    if (isChanged) {
+        if (slot < 0) {
+            for (slot = 0; slot < MENU_STICK_MAX && settings->sticks[slot].controller[0] != '\0';
+                slot++) {
+            }
+        }
+
+        if (slot < MENU_STICK_MAX) {
+            MenuStick *stick = &settings->sticks[slot];
+
+            SDL_strlcpy(stick->controller, chosen.guid, sizeof(stick->controller));
+            SDL_strlcpy(stick->name, chosen.name, sizeof(stick->name));
+            stick->shape = shape;
+            stick->readsDirectly = readsDirectly;
+            f_Menu.hasChanges = true;
+        }
+    }
+
+    // The game's stick: a dot within the circle of its range, past the
+    // ring of the dead zone
+    if (hasReading) {
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const ImVec2 center(
+            corner.x + tableWidth + ImGui::GetStyle().ItemSpacing.x * 2.0f + viewSize * 0.5f,
+            corner.y + ImGui::GetFrameHeightWithSpacing() + viewSize * 0.5f
+        );
+        const float radius = viewSize * 0.45f;
+        const float dotX = SDL_clamp((float)reading.stickX / MENU_STICK_RANGE_MAX, -1.1f, 1.1f);
+        const float dotY = SDL_clamp((float)reading.stickY / MENU_STICK_RANGE_MAX, -1.1f, 1.1f);
+
+        draw->AddCircleFilled(center, radius, BODY, 48);
+        draw->AddCircle(center, radius, OUTLINE, 48, 2.0f);
+        draw->AddLine(
+            ImVec2(center.x - radius, center.y),
+            ImVec2(center.x + radius, center.y),
+            IM_COL32(90, 90, 100, 255)
+        );
+        draw->AddLine(
+            ImVec2(center.x, center.y - radius),
+            ImVec2(center.x, center.y + radius),
+            IM_COL32(90, 90, 100, 255)
+        );
+        if (!shape.isOneToOne && !readsDirectly && shape.deadZone > 0) {
+            draw->AddCircle(
+                center,
+                radius * (float)shape.deadZone / (float)MENU_AXIS_MAX,
+                IM_COL32(220, 110, 110, 200),
+                32,
+                1.5f
+            );
+        }
+
+        draw->AddCircleFilled(
+            ImVec2(center.x + dotX * radius, center.y - dotY * radius),
+            radius * 0.09f,
+            IM_COL32(110, 230, 140, 255),
+            16
+        );
+        ImGui::SetCursorScreenPos(ImVec2(center.x - radius, center.y - radius));
+        ImGui::InvisibleButton("##stick view", ImVec2(radius * 2.0f, radius * 2.0f));
+        ImGui::SetItemTooltip(
+            "The game's stick: %d, %d\nThe red ring is the dead zone",
+            reading.stickX,
+            reading.stickY
+        );
+        ImGui::SetCursorScreenPos(corner);
+        ImGui::Dummy(ImVec2(
+            tableWidth + viewSize,
+            SDL_max(
+                ImGui::GetFrameHeightWithSpacing() * 6.0f,
+                viewSize + ImGui::GetFrameHeightWithSpacing()
+            )
+        ));
+    }
+
+    if (slot == MENU_STICK_MAX) {
+        ImGui::TextDisabled("Eight controllers have their own stick settings already.");
+    }
+}
+
+// --- The keyboard and the mouse ---
+
+// The slow stick, which the keyboard's stick wants most, and the mouse's
+// aiming
+void LayOutKeyboardAndMouse(MenuSettings *settings) {
+    MenuBindings *bindings = &settings->bindings;
+    char text[256];
+    float speed = (float)bindings->mouseTurn / 100.0f;
+
+    ImGui::SeparatorText("Keyboard and mouse");
+    if (!BeginSettingsTable("keyboard and mouse")) {
+        return;
+    }
+
+    BeginRow("Slow stick");
+    DescribeDeviceControl(bindings, MENU_CONTROL_STICK_SLOW, true, text, sizeof(text));
+    if (f_Menu.capturedControl == MENU_CONTROL_STICK_SLOW) {
+        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press a key...");
+    }
+    else if (ImGui::Button(text)) {
+        StartCapture(MENU_CONTROL_STICK_SLOW, true, false);
+    }
+
+    ImGui::SetItemTooltip(
+        "Held, the stick tilts only part of the way, for slower aiming and camera "
+        "moves from the keys. Click to change its key."
+    );
+    BeginRow("Slow tilt");
+    if (ImGui::SliderInt(
+            "##slow tilt",
+            &bindings->slowStickPercent,
+            MENU_SLOW_STICK_MIN,
+            MENU_SLOW_STICK_MAX,
+            "%d%%"
+        )) {
+        f_Menu.hasChanges = true;
+    }
+
+    ImGui::SetItemTooltip("How far the stick tilts while the slow stick is held");
+    BeginRow("Aim with the mouse");
+    if (ImGui::Checkbox("##mouse aim", &bindings->isMouseAiming)) {
+        f_Menu.hasChanges = true;
+    }
+
+    ImGui::SetItemTooltip(
+        "While you aim a shot, the mouse turns the aim as it goes left and right, "
+        "hidden until the aim is done"
+    );
+    ImGui::BeginDisabled(!bindings->isMouseAiming);
+    BeginRow("Aim speed");
+    if (ImGui::SliderFloat(
+            "##aim speed",
+            &speed,
+            (float)MENU_MOUSE_TURN_MIN / 100.0f,
+            (float)MENU_MOUSE_TURN_MAX / 100.0f,
+            "%.2f\xc2\xb0 a pixel"
+        )) {
+        bindings->mouseTurn =
+            SDL_clamp((int)SDL_lroundf(speed * 100.0f), MENU_MOUSE_TURN_MIN, MENU_MOUSE_TURN_MAX);
+        f_Menu.hasChanges = true;
+    }
+
+    ImGui::SetItemTooltip("How far the aim turns for each pixel that the mouse goes");
+    ImGui::EndDisabled();
+    BeginRow("Wheel zoom");
+    if (ImGui::SliderInt(
+            "##wheel zoom",
+            &bindings->wheelHold,
+            MENU_WHEEL_HOLD_MIN,
+            MENU_WHEEL_HOLD_MAX,
+            "%d frames a notch"
+        )) {
+        f_Menu.hasChanges = true;
+    }
+
+    ImGui::SetItemTooltip(
+        "While you aim, the wheel moves the camera up over the shot's landing and back, "
+        "as C Up and C Right, or C Down and C Left, do together: how long each notch "
+        "holds them, so how far it goes"
+    );
+    ImGui::EndTable();
+}
+
+// --- Profiles ---
+
+void ListProfiles() {
+    f_Menu.profileCount = f_Menu.controllerCalls.listProfiles(f_Menu.profiles, MENU_PROFILE_MAX);
+    f_Menu.chosenProfile = -1;
+    for (int i = 0; i < f_Menu.profileCount; i++) {
+        if (SDL_strcasecmp(f_Menu.profiles[i], f_Menu.profileName) == 0) {
+            f_Menu.chosenProfile = i;
+        }
+    }
+
+    f_Menu.isProfileListDue = false;
+}
+
+bool IsProfileNameValid(const char *name) {
+    if (name[0] == '\0' || name[0] == ' ') {
+        return false;
+    }
+
+    for (const char *c = name; *c != '\0'; c++) {
+        if (!SDL_isalnum((unsigned char)*c) &&
+            *c != ' ' &&
+            *c != '-' &&
+            *c != '_' &&
+            *c != '(' &&
+            *c != ')') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// One row: a saved profile to load or delete, and a name to save as
+void LayOutProfiles(MenuSettings *settings) {
+    const MenuControllerCalls &calls = f_Menu.controllerCalls;
+    const char *chosen;
+
+    if (f_Menu.isProfileListDue) {
+        ListProfiles();
+    }
+
+    chosen = (f_Menu.chosenProfile >= 0) ? f_Menu.profiles[f_Menu.chosenProfile] : nullptr;
+    ImGui::SeparatorText("Profiles");
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
+    if (ImGui::BeginCombo(
+            "##profile",
+            (chosen != nullptr) ? chosen : ((f_Menu.profileCount == 0) ? "None saved" : "Choose")
+        )) {
+        for (int i = 0; i < f_Menu.profileCount; i++) {
+            if (ImGui::Selectable(f_Menu.profiles[i], i == f_Menu.chosenProfile)) {
+                f_Menu.chosenProfile = i;
+                f_Menu.isDeleteAsked = false;
+                SDL_strlcpy(f_Menu.profileName, f_Menu.profiles[i], sizeof(f_Menu.profileName));
+            }
+        }
+
+        ImGui::EndCombo();
+    }
+
+    ImGui::BeginDisabled(chosen == nullptr);
+    ImGui::SameLine();
+    if (ImGui::Button("Load")) {
+        const bool isLoaded = calls.loadProfile(chosen, &settings->bindings);
+
+        if (isLoaded) {
+            EndCapture();
+            f_Menu.hasChanges = true;
+        }
+
+        SDL_snprintf(
+            f_Menu.profileNotice,
+            sizeof(f_Menu.profileNotice),
+            isLoaded ? "Loaded %s" : "Couldn't load %s",
+            chosen
+        );
+    }
+
+    ImGui::SetItemTooltip("Its bindings, and its stick settings for every controller");
+    ImGui::SameLine();
+    if (ImGui::Button(f_Menu.isDeleteAsked ? "Really delete?" : "Delete")) {
+        if (!f_Menu.isDeleteAsked) {
+            f_Menu.isDeleteAsked = true;
+        }
+        else {
+            SDL_snprintf(
+                f_Menu.profileNotice,
+                sizeof(f_Menu.profileNotice),
+                calls.deleteProfile(chosen) ? "Deleted %s" : "Couldn't delete %s",
+                chosen
+            );
+            f_Menu.isDeleteAsked = false;
+            f_Menu.profileName[0] = '\0';
+            f_Menu.isProfileListDue = true;
+        }
+    }
+
+    ImGui::EndDisabled();
+    ImGui::SameLine(0.0f, ImGui::GetFontSize() * 2.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10.0f);
+    ImGui::InputTextWithHint(
+        "##profile name",
+        "Name",
+        f_Menu.profileName,
+        sizeof(f_Menu.profileName)
+    );
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!IsProfileNameValid(f_Menu.profileName));
+    if (ImGui::Button("Save")) {
+        SDL_snprintf(
+            f_Menu.profileNotice,
+            sizeof(f_Menu.profileNotice),
+            calls.saveProfile(f_Menu.profileName, &settings->bindings) ? "Saved %s" :
+                                                                         "Couldn't save %s",
+            f_Menu.profileName
+        );
+        f_Menu.isProfileListDue = true;
+    }
+
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Saves these bindings and stick settings under the name");
+    if (f_Menu.profileNotice[0] != '\0') {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", f_Menu.profileNotice);
+    }
+}
+
+// --- Every binding ---
+
+void LayOutBindingTable(MenuBindings *bindings) {
+    if (!ImGui::CollapsingHeader("All bindings")) {
+        return;
+    }
+
+    if (!ImGui::BeginTable(
+            "controls",
+            3,
+            ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg
+        )) {
+        return;
+    }
+
+    ImGui::TableSetupColumn("Control", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+    ImGui::TableSetupColumn("Bound to", ImGuiTableColumnFlags_WidthStretch, 0.6f);
+    ImGui::TableSetupColumn("Change", ImGuiTableColumnFlags_WidthStretch, 0.2f);
+    for (int control = 0; control < MENU_CONTROL_COUNT; control++) {
+        char text[256];
+
+        ImGui::PushID(control);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(CONTROL_NAMES[control]);
+        ImGui::TableNextColumn();
+        if (f_Menu.capturedControl == control) {
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "Press a key or button...");
+        }
+        else {
+            DescribeControl(bindings, control, text, sizeof(text));
+            ImGui::TextWrapped("%s", text);
+        }
+
+        ImGui::TableNextColumn();
+        if (ImGui::SmallButton("Add")) {
+            StartCapture(control, false, false);
+            f_Menu.captureDevice = CAPTURE_ANY;
+        }
+
+        ImGui::SetItemTooltip("One more binding, from any keyboard or controller, up to four");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear")) {
+            SDL_zeroa(bindings->sources[control]);
+            f_Menu.hasChanges = true;
+        }
+
+        ImGui::PopID();
+    }
+
+    ImGui::EndTable();
+}
+
+void LayOutControls(MenuSettings *settings) {
+    Devices devices;
+    MenuControllerSetup setup = {};
+    MenuPadView view = {};
+    int hovered;
+
+    if (!f_Menu.hasControllerCalls) {
+        return;
+    }
+
+    f_Menu.controllerCalls.describeSetup(&setup);
+    FindDevices(devices);
+    // The page opens on the first player's controller, if there's one
+    if (f_Menu.isDeviceDue) {
+        f_Menu.isDeviceDue = false;
+        for (int i = 0; i < devices.count; i++) {
+            if (devices.list[i].port == 0) {
+                f_Menu.device = devices.list[i].id;
+                devices.chosen = &devices.list[i];
+            }
+        }
+    }
+
+    LayOutDevicePicker(devices);
+    ImGui::Spacing();
+    f_Menu.controllerCalls.previewPad(f_Menu.device, &settings->bindings, &view);
+    {
+        const bool isUsable = setup.status != MENU_SETUP_WAITING &&
+            (devices.chosen == nullptr || devices.chosen->port >= 0);
+        const float width =
+            SDL_min(ImGui::GetContentRegionAvail().x * 0.58f, ImGui::GetFontSize() * 26.0f);
+
+        hovered = LayOutPicture(view, isUsable, width);
+        ImGui::SameLine(0.0f, ImGui::GetFontSize() * 1.5f);
+        ImGui::BeginGroup();
+        ImGui::PushTextWrapPos(0.0f);
+        LayOutPictureSide(settings, devices, setup, view, hovered);
+        ImGui::PopTextWrapPos();
+        ImGui::EndGroup();
+    }
+
+    if (devices.chosen != nullptr && devices.chosen->port >= 0) {
+        LayOutStick(settings, *devices.chosen);
+    }
+    else if (devices.chosen == nullptr) {
+        LayOutKeyboardAndMouse(settings);
+    }
+
+    LayOutProfiles(settings);
+    ImGui::Spacing();
+    LayOutBindingTable(&settings->bindings);
 }
 
 // Sizes the style for the window's height, from the style that it started
@@ -740,7 +2026,13 @@ void LayOutMenu(uint32_t width, uint32_t height) {
                     ImGui::EndTabItem();
                 }
 
-                if (ImGui::BeginTabItem("Controls")) {
+                if (ImGui::BeginTabItem(
+                        "Controls",
+                        nullptr,
+                        f_Menu.isControlsPageDue ? ImGuiTabItemFlags_SetSelected :
+                                                   ImGuiTabItemFlags_None
+                    )) {
+                    f_Menu.isControlsPageDue = false;
                     LayOutControls(&f_Menu.settings);
                     ImGui::EndTabItem();
                 }
@@ -798,7 +2090,7 @@ bool AreMenusReady() {
 }
 
 bool InitSettingsMenu(SDL_Window *window, SDL_GPUDevice *device) {
-    ImGui_ImplSDLGPU3_InitInfo info;
+    ImGui_ImplSDLGPU3_InitInfo info = {};
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -812,17 +2104,26 @@ bool InitSettingsMenu(SDL_Window *window, SDL_GPUDevice *device) {
     ImGui::GetStyle().FrameRounding = 4.0f;
     f_Menu.baseStyle = ImGui::GetStyle();
     f_Menu.scale = 0.0f;
+    // Nothing waits for a binding until the Controls page asks
+    f_Menu.capturedControl = -1;
+    f_Menu.heldAxis = -1;
 
     info.Device = device;
-    info.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(device, window);
+    info.ColorTargetFormat = (window != nullptr) ?
+        SDL_GetGPUSwapchainTextureFormat(device, window) :
+        SETTINGS_MENU_OFFSCREEN_FORMAT;
     info.MSAASamples = SDL_GPU_SAMPLECOUNT_1;
-    if (!ImGui_ImplSDL3_InitForSDLGPU(window)) {
+    f_Menu.hasWindow = window != nullptr;
+    if (f_Menu.hasWindow && !ImGui_ImplSDL3_InitForSDLGPU(window)) {
         ImGui::DestroyContext();
         return false;
     }
 
     if (!ImGui_ImplSDLGPU3_Init(&info)) {
-        ImGui_ImplSDL3_Shutdown();
+        if (f_Menu.hasWindow) {
+            ImGui_ImplSDL3_Shutdown();
+        }
+
         ImGui::DestroyContext();
         return false;
     }
@@ -837,7 +2138,10 @@ void ShutdownSettingsMenu(void) {
     }
 
     ImGui_ImplSDLGPU3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
+    if (f_Menu.hasWindow) {
+        ImGui_ImplSDL3_Shutdown();
+    }
+
     ImGui::DestroyContext();
     f_Menu.isReady = false;
     f_Menu.isOpen = false;
@@ -847,12 +2151,25 @@ void SetSettingsMenuDefaultBindings(const MenuBindings *bindings) {
     f_Menu.defaultBindings = *bindings;
 }
 
+void SetSettingsMenuControllerCalls(const MenuControllerCalls *calls) {
+    f_Menu.hasControllerCalls = calls != nullptr;
+    if (calls != nullptr) {
+        f_Menu.controllerCalls = *calls;
+    }
+}
+
 void OpenSettingsMenu(const MenuSettings *current) {
     if (!f_Menu.isReady) {
         return;
     }
 
-    f_Menu.capturedControl = -1;
+    EndCapture();
+    StopTesting();
+    f_Menu.isDeviceDue = true;
+    f_Menu.heldAxis = -1;
+    f_Menu.isProfileListDue = true;
+    f_Menu.isDeleteAsked = false;
+    f_Menu.profileNotice[0] = '\0';
     f_Menu.settings = *current;
     f_Menu.hasChanges = false;
     f_Menu.unconfirmedRequest = SETTINGS_MENU_REQUEST_NONE;
@@ -862,6 +2179,14 @@ void OpenSettingsMenu(const MenuSettings *current) {
 }
 
 void CloseSettingsMenu(void) {
+    // A setup ends with the menu, as its page is the only way to follow it
+    if (f_Menu.hasControllerCalls) {
+        f_Menu.controllerCalls.cancelSetup();
+    }
+
+    f_Menu.forgottenName[0] = '\0';
+    EndCapture();
+    StopTesting();
     f_Menu.isOpen = false;
 }
 
@@ -877,6 +2202,21 @@ void HandleSettingsMenuEvent(const SDL_Event *event) {
     // While a control waits for its binding, the input is the binding
     if (f_Menu.capturedControl >= 0 && CaptureSource(event)) {
         return;
+    }
+
+    // While the controls are tested, they play the picture alone, and
+    // Escape ends the test, not the menu
+    if (f_Menu.isTesting) {
+        if (event->type == SDL_EVENT_KEY_DOWN && event->key.scancode == SDL_SCANCODE_ESCAPE) {
+            StopTesting();
+            return;
+        }
+
+        if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+            event->type == SDL_EVENT_GAMEPAD_BUTTON_UP ||
+            event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            return;
+        }
     }
 
     // F1 and Escape close it, as do a controller's Back and Start
@@ -915,8 +2255,35 @@ void DrawSettingsMenu(
     }
 
     SizeStyle(height);
+    // While a controller is set up, its presses are the setup's, and don't
+    // move the menu's cursor
+    {
+        MenuControllerSetup setup = {};
+        ImGuiIO &io = ImGui::GetIO();
+
+        if (f_Menu.hasControllerCalls) {
+            f_Menu.controllerCalls.describeSetup(&setup);
+        }
+
+        // So too while a binding waits, which a controller's press makes
+        if (setup.status == MENU_SETUP_WAITING ||
+            (f_Menu.isOpen && (f_Menu.capturedControl >= 0 || f_Menu.isTesting))) {
+            io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+        }
+        else {
+            io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        }
+    }
+
     ImGui_ImplSDLGPU3_NewFrame();
-    ImGui_ImplSDL3_NewFrame();
+    if (f_Menu.hasWindow) {
+        ImGui_ImplSDL3_NewFrame();
+    }
+    else {
+        ImGui::GetIO().DisplaySize = ImVec2((float)width, (float)height);
+        ImGui::GetIO().DeltaTime = 1.0f / 60.0f;
+    }
+
     ImGui::NewFrame();
     if (IsMainMenuOpen()) {
         LayOutMainMenu(width, height, f_Menu.isOpen);
@@ -950,6 +2317,25 @@ void DrawSettingsMenu(
 
     ImGui_ImplSDLGPU3_RenderDrawData(drawData, commands, pass);
     SDL_EndGPURenderPass(pass);
+}
+
+void ShowSettingsMenuControls(void) {
+    f_Menu.isControlsPageDue = true;
+}
+
+void SetSettingsMenuPictureState(int state) {
+    StopTesting();
+    EndCapture();
+    if (state == MENU_PICTURE_TESTING) {
+        f_Menu.isTesting = true;
+    }
+    else if (state == MENU_PICTURE_KEYBOARD) {
+        f_Menu.isDeviceDue = false;
+        f_Menu.device = 0;
+    }
+    else if (state == MENU_PICTURE_BINDING) {
+        StartCapture(MENU_CONTROL_A, true, false);
+    }
 }
 
 void SetSettingsMenuQuitButtons(bool isShown) {

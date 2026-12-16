@@ -58,8 +58,27 @@ static bool AreSameGolfers(const Config *a, const Config *b) {
     return true;
 }
 
+static bool AreSameSticks(const Config *a, const Config *b) {
+    for (int i = 0; i < PAD_STICK_PROFILE_MAX; i++) {
+        const PadStickProfile *x = &a->sticks[i];
+        const PadStickProfile *y = &b->sticks[i];
+
+        if (SDL_strcmp(x->guid, y->guid) != 0 ||
+            SDL_strcmp(x->name, y->name) != 0 ||
+            x->shape.deadZone != y->shape.deadZone ||
+            x->shape.fullThrow != y->shape.fullThrow ||
+            x->shape.range != y->shape.range ||
+            x->shape.isOneToOne != y->shape.isOneToOne) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 static bool IsSameConfig(const Config *a, const Config *b) {
     return AreSameGolfers(a, b) &&
+        AreSameSticks(a, b) &&
         SDL_strcmp(a->romPath, b->romPath) == 0 &&
         a->renderScale == b->renderScale &&
         a->renderHeight == b->renderHeight &&
@@ -252,6 +271,28 @@ static void TestEverySettingReadsBack(void) {
     written.bindings.stick.deadZone = PAD_AXIS_MAX - 1;
     written.bindings.stick.fullThrow = PAD_AXIS_MAX;
     written.bindings.stick.range = 1;
+    written.bindings.slowStickPercent = PAD_SLOW_STICK_MAX;
+    written.bindings.isMouseAiming = false;
+    written.bindings.mouseTurn = PAD_MOUSE_TURN_MAX;
+    written.bindings.wheelHold = PAD_WHEEL_HOLD_MIN;
+    (void)AddPadSource(
+        &written.bindings,
+        PAD_CONTROL_C_UP,
+        (PadSource) {PAD_SOURCE_MOUSE, PAD_MOUSE_WHEEL_UP}
+    );
+    ClearPadSources(&written.bindings, PAD_CONTROL_STICK_SLOW);
+    (void)AddPadSource(
+        &written.bindings,
+        PAD_CONTROL_STICK_SLOW,
+        (PadSource) {PAD_SOURCE_MOUSE, PAD_MOUSE_X2}
+    );
+    SDL_strlcpy(written.sticks[0].guid, "0300000079000000110000000000a000", PAD_GUID_SIZE);
+    SDL_strlcpy(written.sticks[0].name, "An N64 adapter", PAD_NAME_SIZE);
+    written.sticks[0].shape.isOneToOne = true;
+    SDL_strlcpy(written.sticks[7].guid, "03000000ffff0000ffff000000000000", PAD_GUID_SIZE);
+    written.sticks[7].shape.deadZone = 0;
+    written.sticks[7].shape.fullThrow = 1;
+    written.sticks[7].shape.range = 80;
 
     text = FormatConfig(&written);
     EXPECT(text != NULL);
@@ -477,6 +518,18 @@ static void TestControlSources(void) {
     EXPECT(AcceptsSetting("controls", "stick_up = pad:misc6", &config));
     EXPECT(SourceOf(&config, PAD_CONTROL_STICK_UP, 0).code == SDL_GAMEPAD_BUTTON_MISC6);
 
+    // The mouse's buttons and wheel, by name, in any case
+    EXPECT(AcceptsSetting("controls", "a = mouse:Left, mouse:wheeldown", &config));
+    source = SourceOf(&config, PAD_CONTROL_A, 0);
+    EXPECT(source.kind == PAD_SOURCE_MOUSE && source.code == PAD_MOUSE_LEFT);
+    source = SourceOf(&config, PAD_CONTROL_A, 1);
+    EXPECT(source.kind == PAD_SOURCE_MOUSE && source.code == PAD_MOUSE_WHEEL_DOWN);
+    EXPECT(!AcceptsSetting("controls", "a = mouse:sideways", &config));
+    EXPECT(AcceptsSetting("controls", "stick_slow = Left Ctrl", &config));
+    EXPECT(SourceOf(&config, PAD_CONTROL_STICK_SLOW, 0).code == SDL_SCANCODE_LCTRL);
+    EXPECT(!AcceptsSetting("controls", "slow_stick_tilt = 95", &config));
+    EXPECT(!AcceptsSetting("controls", "mouse_aim_speed = 0", &config));
+
     // An empty value unbinds
     EXPECT(AcceptsSetting("controls", "start =", &config));
     EXPECT(SourceOf(&config, PAD_CONTROL_START, 0).kind == PAD_SOURCE_NONE);
@@ -539,6 +592,47 @@ static void TestStickShape(void) {
     );
     EXPECT(problems.count == 1 && problems.lines[0] == 0);
     EXPECT(config.bindings.stick.deadZone == 7000 && config.bindings.stick.range == 80);
+}
+
+// A controller's own stick reads from its section, keeps its shape whole as
+// the bindings' does, and is written only while a controller uses it
+static void TestControllerSticks(void) {
+    Config config;
+    Problems problems;
+    char *text;
+
+    SetDefaultConfig(&config);
+    text = FormatConfig(&config);
+    EXPECT(text != NULL && SDL_strstr(text, "[stick") == NULL);
+    SDL_free(text);
+
+    EXPECT(
+        ParseOverDefaults(
+            "[stick3]\ncontroller = 03000000ffff0000ffff000000000000\nrange = 60\none_to_one = "
+            "true\n",
+            &config,
+            &problems
+        ) == 0
+    );
+    EXPECT_STRING(config.sticks[2].guid, "03000000ffff0000ffff000000000000");
+    EXPECT(config.sticks[2].shape.range == 60 && config.sticks[2].shape.isOneToOne);
+    // The rest of its shape starts as the bindings' stick does
+    EXPECT(config.sticks[2].shape.deadZone == config.bindings.stick.deadZone);
+    text = FormatConfig(&config);
+    EXPECT(text != NULL && SDL_strstr(text, "[stick3]") != NULL);
+    EXPECT(text != NULL && SDL_strstr(text, "[stick1]") == NULL);
+    SDL_free(text);
+
+    EXPECT(!AcceptsSetting("stick1", "range = 81", &config));
+    EXPECT(
+        ParseOverDefaults(
+            "[stick1]\ncontroller = 03000000ffff0000ffff000000000000\ndead_zone = 30000\n"
+            "full_throw = 20000\n",
+            &config,
+            &problems
+        ) == 1
+    );
+    EXPECT(config.sticks[0].guid[0] == '\0' && config.sticks[0].shape.deadZone == 7000);
 }
 
 // --- The file's shape ---
@@ -730,6 +824,7 @@ int main(void) {
     TestControlSources();
     TestBadControlsKeepTheirSources();
     TestStickShape();
+    TestControllerSticks();
     TestLayout();
     TestReadsOnlyItsSize();
     TestProblems();

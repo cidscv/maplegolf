@@ -1,11 +1,15 @@
 /*
  * NuSystem's controllers for the port: the host's controllers, read when
  * the game asks, and their rumble, which runs for a number of retraces.
- * No Transfer Pak is ever found, so the game's Game Boy features stay off.
+ * A Transfer Pak is found only on a controller that the host reaches with
+ * the N64's own commands.
  */
+
+#include <SDL3/SDL_log.h>
 
 #include "nusys_internal.h"
 #include "port/nusys_host.h"
+#include "transfer_pak.h"
 
 #define RUMBLE_QUEUE_LENGTH 4
 // Rumble's frequency at which the motor runs all the time
@@ -177,45 +181,118 @@ s32 nuSiSendMesg(NUScMsg message, void *data) {
     return 0;
 }
 
+// The Transfer Paks, which only a controller that the host reaches with
+// the N64's own commands has (see transfer_pak.c); for the rest, every
+// call finds no pak, so the game's Game Boy features stay off
+static OSPfs f_GbPaks[NU_CONT_MAXCONTROLLERS];
+// Whether the cartridge's save memory was backed up since its pak opened
+static int f_IsSaveBackedUp[NU_CONT_MAXCONTROLLERS];
+
 void nuContGBPakMgrInit(void) {
 }
 
 void nuContGBPakMgrRemove(void) {
 }
 
+// Whether the file's pak opened, and hasn't failed to open again since
+static int IsPakOpen(const NUContPakFile *file) {
+    return file != NULL &&
+        file->pfs != NULL &&
+        file->pfs >= f_GbPaks &&
+        file->pfs < f_GbPaks + NU_CONT_MAXCONTROLLERS &&
+        (file->pfs->status & PFS_GBPAK_INITIALIZED) != 0;
+}
+
 s32 nuContGBPakOpen(NUContPakFile *file, s32 port) {
-    (void)port;
-    file->error = PFS_ERR_NOPACK;
-    return PFS_ERR_NOPACK;
+    if (!IsPortValid((u32)port)) {
+        return file->error = PFS_ERR_NOPACK;
+    }
+
+    file->pfs = &f_GbPaks[port];
+    f_IsSaveBackedUp[port] = FALSE;
+    file->error = InitTransferPak(file->pfs, port);
+    if (file->error == 0) {
+        SDL_Log("Transfer Pak: found on controller %d", port + 1);
+    }
+
+    return file->error;
 }
 
 s32 nuContGBPakGetStatus(NUContPakFile *file, u8 *status) {
-    (void)status;
-    return file->error = PFS_ERR_NOPACK;
+    if (!IsPakOpen(file)) {
+        return (file != NULL) ? (file->error = PFS_ERR_NOPACK) : PFS_ERR_NOPACK;
+    }
+
+    return file->error = GetTransferPakStatus(file->pfs, status);
 }
 
 s32 nuContGBPakReadID(NUContPakFile *file, OSGbpakId *id, u8 *status) {
-    (void)id;
-    (void)status;
-    return file->error = PFS_ERR_NOPACK;
+    if (!IsPakOpen(file)) {
+        return (file != NULL) ? (file->error = PFS_ERR_NOPACK) : PFS_ERR_NOPACK;
+    }
+
+    file->error = ReadTransferPakId(file->pfs, id, status);
+    if (file->error == 0) {
+        SDL_Log("Transfer Pak: the cartridge is %.11s", (const char *)id->game_title);
+    }
+    else {
+        SDL_Log("Transfer Pak: can't read the cartridge's header: error %d", (int)file->error);
+    }
+
+    return file->error;
+}
+
+// The Game Boy cartridge's save memory, which the game reads whole
+#define CARTRIDGE_RAM_START 0xA000
+#define CARTRIDGE_RAM_SIZE 0x2000
+
+// Before the game first writes to a cartridge's save memory, the host keeps
+// a copy of it, as a bug here could otherwise lose a save of decades; no
+// copy, no write
+static s32 BackUpCartridgeSave(OSPfs *pfs) {
+    static u8 s_Save[CARTRIDGE_RAM_SIZE];
+    const s32 ret = ReadWriteTransferPak(pfs, OS_READ, CARTRIDGE_RAM_START, s_Save, sizeof(s_Save));
+
+    if (ret != 0) {
+        return ret;
+    }
+
+    return PcBackUpGameBoySave(s_Save, sizeof(s_Save)) ? 0 : PFS_ERR_CONTRFAIL;
 }
 
 s32 nuContGBPakReadWrite(NUContPakFile *file, u16 direction, u16 address, u8 *buffer, u16 size) {
-    (void)direction;
-    (void)address;
-    (void)buffer;
-    (void)size;
-    return file->error = PFS_ERR_NOPACK;
+    if (!IsPakOpen(file)) {
+        return (file != NULL) ? (file->error = PFS_ERR_NOPACK) : PFS_ERR_NOPACK;
+    }
+
+    if (direction == OS_WRITE &&
+        address < CARTRIDGE_RAM_START + CARTRIDGE_RAM_SIZE &&
+        (u32)address + size > CARTRIDGE_RAM_START &&
+        !f_IsSaveBackedUp[file->pfs->channel]) {
+        const s32 ret = BackUpCartridgeSave(file->pfs);
+
+        if (ret != 0) {
+            return file->error = ret;
+        }
+
+        f_IsSaveBackedUp[file->pfs->channel] = TRUE;
+    }
+
+    return file->error = ReadWriteTransferPak(file->pfs, direction, address, buffer, size);
 }
 
 s32 nuContGBPakPower(NUContPakFile *file, s32 isOn) {
-    (void)isOn;
-    return file->error = PFS_ERR_NOPACK;
+    if (!IsPakOpen(file)) {
+        return (file != NULL) ? (file->error = PFS_ERR_NOPACK) : PFS_ERR_NOPACK;
+    }
+
+    return file->error = PowerTransferPak(file->pfs, isOn);
 }
 
+// The game never checks the connector, so this checks only the status, as
+// osGbpakCheckConnector does first
 s32 nuContGBPakCheckConnector(NUContPakFile *file, u8 *status) {
-    (void)status;
-    return file->error = PFS_ERR_NOPACK;
+    return nuContGBPakGetStatus(file, status);
 }
 
 s32 nuContGBPakFread(NUContPakFile *file, u16 address, u8 *buffer, u16 size) {

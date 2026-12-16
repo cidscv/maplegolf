@@ -194,6 +194,8 @@ Options on the command line take precedence over the file:
 | `--screenshot PATH`   | Saves the last frame as a PNG image.                                                                   |
 | `--render-screenshot PATH` | Saves the last frame as a PNG image at the resolution that the renderer drew it.                  |
 | `--screenshot-tween N` | With `--render-screenshot`, saves the Nth frame drawn between the last frame and the one before, with `--frame-rate` above 30. |
+| `--menu-screenshot PATH` | With `--headless`, draws the settings menu's Controls page offscreen, saves it as a 1920 by 1080 PNG image, and quits. |
+| `--menu-state STATE`  | With `--menu-screenshot`, shows the page `testing`, `binding` (waiting for A's binding), or with the `keyboard` picked. |
 | `--gpu-debug`         | Turns on SDL_GPU's debug mode, with the driver's validation.                                           |
 | `--version`           | Prints the version and the git revision that the program was built from, and exits.                    |
 
@@ -263,6 +265,104 @@ course points that Mario's Star needs, which that code doesn't grant. It
 asks first, can't be undone, works once the game is running, and not
 online; once the save has everything it grants, it's greyed out. The Game Boy Color characters will come with the character
 creator.
+
+### Change the controls
+
+Settings, Controls shows one controller at a time, the keyboard or a pad,
+which you pick at the top. Its picture lights up as you press. Click a
+button on the picture, then press the key, or the pad's button or push of a
+stick or trigger, that you want for it: that takes the place of its binding
+from that keyboard or pad, and comes off any other button that had it.
+Bind all asks for each control in turn, and Defaults puts every binding
+back. Test hands the controller to the picture alone, so you can try it
+without moving the menu; hold Start, or press Escape, to stop. The pads
+share their bindings; the keyboard has its own. All bindings, at the
+bottom, lists every control, where Add gives one more binding, from any
+keyboard or pad, up to four, and Clear takes them all off.
+
+Profiles keep the bindings and the stick settings under a name, to load
+again: type a name and Save, or pick one to Load or Delete. Each is a file
+of `config.ini`'s `[controls]` section in a `controls` folder beside it.
+
+### Play with the keyboard and mouse
+
+The keyboard plays player 1: by default X is A, C is B, Z is Z, Return is
+Start, Q and W are L and R, I, J, K and L the C buttons, T, F, G and H the
+D-pad, and the arrow keys the stick, which tilts all the way. Hold Left
+Shift, the slow stick, and the stick tilts only part of the way, 40% by
+default, for slower aiming and camera moves; the D-pad aims finely too.
+The mouse plays player 1 as well: left click is A and right click B, and
+its other buttons and its wheel can be bound like keys. While you aim a
+shot, the mouse aims too: moving it left and right turns the aim, a tenth
+of a degree a pixel by default, and the pointer hides until the aim is
+done, or a menu opens. Its wheel moves the camera: up, as C Up and C Right
+together, forward and up to look down on where the shot lands; down, as C
+Down and C Left, back the same way. While you aim, each notch holds them
+for 4 of the game's frames, so the camera glides as far as you scroll. With Keyboard picked on the Controls page, the
+Keyboard and mouse section changes the slow stick's key and tilt, the
+mouse's aiming and its speed, and how far each notch of the wheel moves
+the camera.
+
+### Tune the stick
+
+With a pad picked, the page has its stick's settings, its own: the dead
+zone; the sensitivity, how far you push for a full tilt (less for a worn
+stick or an adapter that doesn't reach its edge); and the range, the
+game's stick at full tilt, 80 like a real N64 controller's. 1:1 instead
+passes an N64 adapter's own stick values straight through: each axis whole
+to 80, as adapters such as raphnet's scale it, without a dead zone or other
+shaping. The circle beside them shows the game's stick, with the dead zone
+as a red ring; test the stick there with Test, and change the settings with
+the mouse meanwhile. Each pad's settings go in a `[stick1]` to `[stick8]`
+section of `config.ini`, by its GUID.
+
+### Set up a controller
+
+Controllers that SDL knows, such as Xbox, PlayStation and Switch pads,
+play at once, and so do raphnet's N64 and GC/N64 USB adapters, which the
+game lays out like an N64 controller. Any other, such as an N64 adapter
+that shows up as a plain DirectInput or HID joystick, is listed under
+Settings, Controls as not set up. Its Set up button asks you to press each
+N64 control on it in turn, or Skip one it hasn't got, and from then on it
+plays like any other controller, by the bindings.
+
+Layouts are saved in `gamecontrollerdb.txt`, beside `config.ini`, in SDL's
+own format, so lines from SDL's community database work there too. A
+layout renames a controller's buttons, so a controller with one of its own
+shows Forget its layout, which takes it out again from the next start.
+Each controller that the game finds, and each layout that a setup makes,
+is in the log: when a controller won't play, send `mariogolf64.log`.
+
+### Read an N64 controller directly through a raphnet adapter
+
+With a raphnet N64 or GC/N64 USB adapter, the game can read the N64
+controller through the adapter itself, as raphnetraw does for emulators:
+the buttons and the stick come exactly as a real N64 gets them, with the
+stick's whole throw, rather than as the adapter's joystick. Under
+Settings, Controls, pick the adapter at the top, then turn on "Read
+directly" in its stick settings. The page says whether its
+controller answers; if the adapter can't be read that way, its joystick
+plays as before, and `mariogolf64.log` says why.
+
+Read that way, an N64 Transfer Pak in the controller works too, as on the
+N64: with a Mario Golf Game Boy Color cartridge in it, the game offers to
+bring your Game Boy golfers over when it starts, and its Transmit screen
+(hold A, L and R as you choose the menus on the title screen) brings them
+over and sends experience back. The game writes to the cartridge's save as
+the N64 did, so before it first does, it copies the cartridge's save to
+`gameboy-save-backup-` and the date and time `.sav`, beside the game's
+save; if it can't make the copy, it writes nothing. A golfer brought over
+lasts until the game closes, as on the N64. Online, and while an input
+script plays, no Transfer Pak is ever found, so that every player's game
+stays the same.
+
+On Linux, give your user access to the adapter with a udev rule, such as
+`/etc/udev/rules.d/51-raphnet.rules`, with these lines, then reconnect it:
+
+```text
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="289b", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="289b", TAG+="uaccess"
+```
 
 ### Use a GameCube controller adapter on Linux
 

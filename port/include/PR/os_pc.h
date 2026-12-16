@@ -197,6 +197,7 @@ void osPcGetGolfer(int slot, OSPcGolfer *golfer);
 
 /* What the game tells the platform of itself at the end of each frame */
 #define OS_PC_STATUS_EVERYTHING_UNLOCKED 0x1u /* Its save has all that the unlock grants */
+#define OS_PC_STATUS_AIMING 0x2u /* The last frame let a player turn the shot's aim */
 /* From the game's thread: sets a status on or off */
 void osPcSetGameStatus(u32 status, int isOn);
 /* From the platform: whether a status is on */

@@ -683,6 +683,9 @@ void HandleGfxRetrace(s32 pendingTaskCount) {
 
                 // What the port's menu shows of the save
                 osPcSetGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED, IsEverythingUnlockedOnPc());
+                // Whether the mouse may aim, by what this frame let a player do
+                osPcSetGameStatus(OS_PC_STATUS_AIMING, g_IsPcAiming);
+                g_IsPcAiming = FALSE;
                 // Whose turn it is, for online play's golf mode
                 osPcSetGolferPort(FindPcGolferPort());
 #endif

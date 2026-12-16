@@ -19,7 +19,7 @@ static void PrintUsage(const char *program) {
         "[--fullscreen] [--save PATH] [--config PATH] "
         "[--gpu-debug] [--headless [--real-time]] "
         "[--frames N] [--game-frames N] [--screenshot PATH] [--render-screenshot PATH] "
-        "[--screenshot-tween N] "
+        "[--screenshot-tween N] [--menu-screenshot PATH [--menu-state testing|binding|keyboard]] "
         "[--input-script PATH] "
         "[--record PATH] [--state-log PATH] [--host PORT | --host-room] [--players N] "
         "[--input-delay N|auto] [--golf-mode on|off] "
@@ -128,6 +128,26 @@ bool ParseOptions(int argc, char **argv, Options *options) {
         }
         else if (SDL_strcmp(argument, "--render-screenshot") == 0 && i + 1 < argc) {
             options->renderedScreenshotPath = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--menu-screenshot") == 0 && i + 1 < argc) {
+            options->menuScreenshotPath = argv[++i];
+        }
+        else if (SDL_strcmp(argument, "--menu-state") == 0 && i + 1 < argc) {
+            const char *state = argv[++i];
+
+            if (SDL_strcmp(state, "testing") == 0) {
+                options->menuScreenshotState = 1;
+            }
+            else if (SDL_strcmp(state, "binding") == 0) {
+                options->menuScreenshotState = 2;
+            }
+            else if (SDL_strcmp(state, "keyboard") == 0) {
+                options->menuScreenshotState = 3;
+            }
+            else {
+                SDL_Log("The menu's state must be testing, binding or keyboard");
+                return false;
+            }
         }
         else if (SDL_strcmp(argument, "--screenshot-tween") == 0 && i + 1 < argc) {
             if (!ReadNumber(argv[++i], 0, CONFIG_TWEEN_MAX - 1, &number)) {
@@ -307,6 +327,8 @@ static const DroppedOption f_DroppedOptions[] = {
     {"--screenshot", 1},
     {"--render-screenshot", 1},
     {"--screenshot-tween", 1},
+    {"--menu-screenshot", 1},
+    {"--menu-state", 1},
     {"--headless", 0},
     {"--real-time", 0},
     {"--version", 0},

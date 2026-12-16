@@ -27,7 +27,24 @@ F1, or Back and Start together on a controller, opens the settings: the
 resolution, the screen's shape, the frame rate, the controls and the
 sound, and quits the game or goes back to the main menu. F11, or Alt and
 Enter, switches to full screen and back. The keyboard plays too: X is A,
-C is B, Z is Z, Enter is Start, and the settings show the rest.
+C is B, Z is Z, Enter is Start, and the settings show the rest; hold Left
+Shift to tilt the stick only part of the way. The mouse plays too: left
+click is A, right click B, and while you aim a shot, moving the mouse
+turns the aim and its wheel raises the camera toward the landing and back.
+
+Settings, Controls shows one controller at a time, picked at the top:
+click a button on its picture, then press what you want for it. Test
+lets you try your controller there without moving the menu.
+
+raphnet's N64 USB adapters play at once; to read the N64 controller
+through the adapter itself, as raphnetraw does, pick the adapter at the
+top of Settings, Controls, then turn on "Read directly". Read that way, a
+Transfer Pak with a Mario Golf Game Boy Color cartridge works too, as on
+the N64: the game first copies the cartridge's save to a
+gameboy-save-backup file in the folder below. A controller that the game
+doesn't know is listed there as not set up: its Set up button asks you to
+press each N64 control on it, and it plays from then on. When a
+controller won't play, send mariogolf64.log from the folder below.
 
 Your settings, save and log are in %APPDATA%\mariogolf64\mariogolf64.
 To go there, type that into the address bar of a File Explorer window.

@@ -74,6 +74,233 @@ void PcStoreSaveMemory(const u8 *image, u32 size) {
     f_StoreCount++;
 }
 
+// --- A Transfer Pak with a Game Boy cartridge, in the second port ---
+
+#define PAK_PORT 1
+#define GB_ROM_SIZE 0x8000
+#define GB_RAM_SIZE 0x2000
+
+typedef struct FakeTransferPak {
+    int isPowered;
+    int isAccessOn;
+    u8 bank;
+    int isRamEnabled;
+    int badCrcAnswers; // The next answers with a wrong CRC, as on a bad line
+    u8 rom[GB_ROM_SIZE];
+    u8 ram[GB_RAM_SIZE];
+} FakeTransferPak;
+
+static FakeTransferPak f_Pak;
+static int f_BackupCount;
+static int f_IsBackupRefused;
+static u8 f_Backup[GB_RAM_SIZE];
+
+static u8 ReadGameBoy(u32 address) {
+    if (address < GB_ROM_SIZE) {
+        return f_Pak.rom[address];
+    }
+
+    if (address >= 0xA000 && address < 0xA000 + GB_RAM_SIZE && f_Pak.isRamEnabled) {
+        return f_Pak.ram[address - 0xA000];
+    }
+
+    return 0xFF;
+}
+
+static void WriteGameBoy(u32 address, u8 value) {
+    if (address < 0x2000) {
+        f_Pak.isRamEnabled = (value & 0x0F) == 0x0A;
+    }
+    else if (address >= 0xA000 && address < 0xA000 + GB_RAM_SIZE && f_Pak.isRamEnabled) {
+        f_Pak.ram[address - 0xA000] = value;
+    }
+}
+
+// A block of the pak's address space: its power, bank and status
+// registers, and its window on the cartridge
+static void ReadPakSpace(u32 address, u8 *block) {
+    for (int i = 0; i < 32; i++) {
+        if (address >= 0xC000) {
+            block[i] = f_Pak.isAccessOn ?
+                ReadGameBoy(((u32)f_Pak.bank * 0x4000) + (address - 0xC000) + (u32)i) :
+                0;
+        }
+        else if (address >= 0xB000) {
+            block[i] = (u8)(OS_GBPAK_GBCART_ON | (f_Pak.isAccessOn ? 0x09 : 0));
+        }
+        else if (address >= 0xA000) {
+            block[i] = f_Pak.bank;
+        }
+        else if (address >= 0x8000) {
+            block[i] = f_Pak.isPowered ? 0x84 : 0x00;
+        }
+        else {
+            block[i] = 0;
+        }
+    }
+}
+
+static void WritePakSpace(u32 address, const u8 *block) {
+    if (address >= 0xC000) {
+        for (int i = 0; i < 32; i++) {
+            WriteGameBoy(((u32)f_Pak.bank * 0x4000) + (address - 0xC000) + (u32)i, block[i]);
+        }
+    }
+    else if (address >= 0xB000) {
+        f_Pak.isAccessOn = block[0] & 1;
+    }
+    else if (address >= 0xA000) {
+        f_Pak.bank = block[0];
+    }
+    else if (address >= 0x8000) {
+        f_Pak.isPowered = block[0] == 0x84;
+    }
+}
+
+// libultra's data CRC, written plainly
+static u8 DataCrc(const u8 *data) {
+    u8 crc = 0;
+
+    for (int i = 0; i < 32; i++) {
+        crc ^= data[i];
+        for (int bit = 0; bit < 8; bit++) {
+            crc = (u8)((crc & 0x80) ? ((crc << 1) ^ 0x85) : (crc << 1));
+        }
+    }
+
+    return crc;
+}
+
+bool PcStartControllerCommand(
+    int port,
+    const u8 *command,
+    int commandSize,
+    u8 *answer,
+    int answerSize,
+    int *answerLength,
+    OSMesgQueue *queue
+) {
+    const u32 address = ((u32)command[1] << 8 | command[2]) & ~0x1Fu;
+
+    if (port != PAK_PORT) {
+        return false;
+    }
+
+    *answerLength = 0;
+    if (command[0] == 0x00 && commandSize == 1 && answerSize >= 3) {
+        answer[0] = 0x05;
+        answer[1] = 0x00;
+        answer[2] = 0x01;
+        *answerLength = 3;
+    }
+    else if (command[0] == 0x02 && commandSize == 3 && answerSize >= 33) {
+        ReadPakSpace(address, answer);
+        answer[32] = (u8)(DataCrc(answer) ^ (f_Pak.badCrcAnswers > 0 ? 0xFF : 0));
+        f_Pak.badCrcAnswers -= (f_Pak.badCrcAnswers > 0);
+        *answerLength = 33;
+    }
+    else if (command[0] == 0x03 && commandSize == 35 && answerSize >= 1) {
+        WritePakSpace(address, command + 3);
+        answer[0] = DataCrc(command + 3);
+        *answerLength = 1;
+    }
+
+    (void)osSendMesg(queue, NULL, OS_MESG_NOBLOCK);
+    return true;
+}
+
+void PcStartTimer(u32 microseconds, OSMesgQueue *queue) {
+    (void)microseconds;
+    (void)osSendMesg(queue, NULL, OS_MESG_NOBLOCK);
+}
+
+bool PcBackUpGameBoySave(const u8 *save, u32 size) {
+    if (f_IsBackupRefused) {
+        return false;
+    }
+
+    f_BackupCount++;
+    SDL_memcpy(f_Backup, save, SDL_min(size, sizeof(f_Backup)));
+    return size == GB_RAM_SIZE;
+}
+
+// Mario Golf's cartridge: the logo that the Game Boy checks, the title and
+// company that the game checks, the header's checksum, and a save
+static void InsertFakeCartridge(void) {
+    static const u8 logo[48] = {
+        0xCE,
+        0xED,
+        0x66,
+        0x66,
+        0xCC,
+        0x0D,
+        0x00,
+        0x0B,
+        0x03,
+        0x73,
+        0x00,
+        0x83,
+        0x00,
+        0x0C,
+        0x00,
+        0x0D,
+        0x00,
+        0x08,
+        0x11,
+        0x1F,
+        0x88,
+        0x89,
+        0x00,
+        0x0E,
+        0xDC,
+        0xCC,
+        0x6E,
+        0xE6,
+        0xDD,
+        0xDD,
+        0xD9,
+        0x99,
+        0xBB,
+        0xBB,
+        0x67,
+        0x63,
+        0x6E,
+        0x0E,
+        0xEC,
+        0xCC,
+        0xDD,
+        0xDC,
+        0x99,
+        0x9F,
+        0xBB,
+        0xB9,
+        0x33,
+        0x3E,
+    };
+    u8 sum = 0;
+
+    SDL_zero(f_Pak);
+    SDL_memcpy(f_Pak.rom + 0x104, logo, sizeof(logo));
+    SDL_memcpy(f_Pak.rom + 0x134, "MARIO GOLF\0AWXE", 16);
+    f_Pak.rom[0x144] = '0';
+    f_Pak.rom[0x145] = '1';
+    f_Pak.rom[0x147] = 0x1B; // MBC5 with RAM and a battery
+    f_Pak.rom[0x149] = 0x02; // 8 KB of RAM
+    f_Pak.rom[0x14E] = 0x12;
+    f_Pak.rom[0x14F] = 0x34;
+    for (int i = 0x134; i < 0x14D; i++) {
+        sum = (u8)(sum + f_Pak.rom[i]);
+    }
+
+    f_Pak.rom[0x14D] = (u8)(-(sum + 0x19));
+    for (int i = 0; i < GB_RAM_SIZE; i++) {
+        f_Pak.ram[i] = (u8)(i * 7 + 3);
+    }
+
+    f_BackupCount = 0;
+    f_IsBackupRefused = 0;
+}
+
 // Asks the hardware for retraces and waits until the scheduler has counted
 // them. The test runs below every NuSystem thread, so when it goes on, the
 // threads that the retraces woke have done with them.
@@ -223,6 +450,60 @@ static void TestControllers(void) {
 
 // No controller holds a Transfer Pak, so the game finds no Game Boy
 // cartridge, and every access to one fails the same way
+// A Transfer Pak opens and powers up, its Game Boy cartridge's header reads
+// as the N64 reads it, its save memory reads whole, through bad CRCs, and a
+// write to it first backs the save up, once, and goes nowhere when the
+// backup can't be made; writes elsewhere, as to the cartridge's mapper,
+// need none
+static void TestTransferPak(void) {
+    static u8 save[GB_RAM_SIZE];
+    NUContPakFile file;
+    OSGbpakId id;
+    u8 status = 0;
+    u8 block[32];
+    u8 enable[32];
+
+    InsertFakeCartridge();
+    nuContGBPakMgrInit();
+    SDL_zero(file);
+    EXPECT(nuContGBPakOpen(&file, PAK_PORT) == 0 && file.error == 0);
+    EXPECT(f_Pak.isPowered);
+    EXPECT(nuContGBPakGetStatus(&file, &status) == 0);
+    EXPECT((status & OS_GBPAK_GBCART_ON) && !(status & OS_GBPAK_POWER));
+    EXPECT(nuContGBPakPower(&file, OS_GBPAK_POWER_ON) == 0 && f_Pak.isAccessOn);
+    EXPECT(nuContGBPakReadID(&file, &id, &status) == 0);
+    EXPECT(SDL_memcmp(id.game_title, "MARIO GOLF\0AWXE", 16) == 0);
+    EXPECT(id.company_code == 0x3031 && id.sum == 0x1234 && id.ram_size == 2);
+
+    // The mapper's RAM enable, at the cartridge's 0x0000, needs no backup
+    SDL_memset(enable, 0x0A, sizeof(enable));
+    EXPECT(nuContGBPakFwrite(&file, 0x0000, enable, sizeof(enable)) == 0);
+    EXPECT(f_Pak.isRamEnabled && f_BackupCount == 0);
+    f_Pak.badCrcAnswers = 2;
+    EXPECT(nuContGBPakFread(&file, 0xA000, save, sizeof(save)) == 0);
+    EXPECT(SDL_memcmp(save, f_Pak.ram, sizeof(save)) == 0);
+
+    // A backup that can't be made stops the write
+    f_IsBackupRefused = 1;
+    SDL_memset(block, 0x5A, sizeof(block));
+    EXPECT(nuContGBPakFwrite(&file, 0xA020, block, sizeof(block)) != 0);
+    EXPECT(f_Pak.ram[0x20] == save[0x20] && f_BackupCount == 0);
+    f_IsBackupRefused = 0;
+    EXPECT(nuContGBPakFwrite(&file, 0xA020, block, sizeof(block)) == 0);
+    EXPECT(f_BackupCount == 1 && SDL_memcmp(f_Backup, save, sizeof(save)) == 0);
+    EXPECT(f_Pak.ram[0x20] == 0x5A && f_Pak.ram[0x3F] == 0x5A && f_Pak.ram[0x40] == save[0x40]);
+    EXPECT(nuContGBPakFwrite(&file, 0xA040, block, sizeof(block)) == 0);
+    EXPECT(f_BackupCount == 1);
+    EXPECT(nuContGBPakPower(&file, OS_GBPAK_POWER_OFF) == 0 && !f_Pak.isAccessOn);
+
+    // Opened again, it backs up again before its first write
+    EXPECT(nuContGBPakOpen(&file, PAK_PORT) == 0);
+    EXPECT(nuContGBPakPower(&file, OS_GBPAK_POWER_ON) == 0);
+    EXPECT(nuContGBPakFwrite(&file, 0xA060, block, sizeof(block)) == 0);
+    EXPECT(f_BackupCount == 2);
+    nuContGBPakMgrRemove();
+}
+
 static void TestTransferPaksAreAbsent(void) {
     NUContPakFile file;
     u8 status = 0;
@@ -287,6 +568,7 @@ void mainproc(void *argument) {
     TestRomReads();
     TestControllers();
     TestTransferPaksAreAbsent();
+    TestTransferPak();
     SDL_SignalSemaphore(f_TestDone);
 }
 

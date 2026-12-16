@@ -46,6 +46,7 @@
 #include "color_images.h"
 #include "config.h"
 #include "config_file.h"
+#include "controls_profile.h"
 #include "input.h"
 #include "input_recorder.h"
 #include "input_script.h"
@@ -54,6 +55,7 @@
 #include "main_menu.h"
 #include "netplay.h"
 #include "options.h"
+#include "pad_setup.h"
 #include "port/kmc.h"
 #include "port/nusys_host.h"
 #include "port/os_host.h"
@@ -80,6 +82,8 @@
 #define DEFAULT_ROM_NAME "baserom.us.z64"
 #define WINDOW_SCALE 3
 #define RETRACES_PER_SECOND 60
+// How long the start waits for a raphnet adapter read straight to answer
+#define DIRECT_READING_WAIT_MS 500
 // Retraces behind before the clock gives up catching up, after a stall
 #define MAX_LATE_RETRACES 4
 // The game draws a frame every other retrace
@@ -277,6 +281,214 @@ static void ShowRomProblem(void) {
     );
     SDL_free(problem);
 }
+
+// Gives a device property's text, or "unknown", with any line breaks made
+// spaces so that it stays on one line of the log
+static const char *GetGpuDeviceText(
+    SDL_PropertiesID properties,
+    const char *name,
+    char *text,
+    size_t size
+) {
+    const char *value = SDL_GetStringProperty(properties, name, NULL);
+
+    if (value == NULL || value[0] == '\0') {
+        return "unknown";
+    }
+
+    SDL_strlcpy(text, value, size);
+    for (char *c = text; *c != '\0'; c++) {
+        if (*c == '\r' || *c == '\n') {
+            *c = ' ';
+        }
+    }
+
+    return text;
+}
+
+// Logs the graphics card and its driver, which tell an old driver's bugs
+// from the port's own
+static void LogGpuDevice(SDL_GPUDevice *device) {
+    const SDL_PropertiesID properties = SDL_GetGPUDeviceProperties(device);
+    char name[128];
+    char driver[128];
+    char version[128];
+    const char *info;
+
+    // The detailed version, where there is one, reads better than the short
+    info = SDL_GetStringProperty(properties, SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING, NULL);
+    SDL_Log(
+        "Graphics card: %s; driver: %s, version %s",
+        GetGpuDeviceText(properties, SDL_PROP_GPU_DEVICE_NAME_STRING, name, sizeof(name)),
+        GetGpuDeviceText(
+            properties,
+            SDL_PROP_GPU_DEVICE_DRIVER_NAME_STRING,
+            driver,
+            sizeof(driver)
+        ),
+        GetGpuDeviceText(
+            properties,
+            (info != NULL && info[0] != '\0') ? SDL_PROP_GPU_DEVICE_DRIVER_INFO_STRING :
+                                                SDL_PROP_GPU_DEVICE_DRIVER_VERSION_STRING,
+            version,
+            sizeof(version)
+        )
+    );
+}
+
+// --- The Controls page's controllers ---
+
+static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu);
+
+SDL_COMPILE_TIME_ASSERT(menu_setup_waiting, MENU_SETUP_WAITING == PAD_SETUP_WAITING);
+SDL_COMPILE_TIME_ASSERT(menu_setup_cancelled, MENU_SETUP_CANCELLED == PAD_SETUP_CANCELLED);
+SDL_COMPILE_TIME_ASSERT(menu_controls, MENU_CONTROL_COUNT == PAD_CONTROL_COUNT);
+
+static int ListMenuControllers(MenuController *controllers, int max) {
+    ControllerInfo found[MENU_CONTROLLER_MAX];
+    const int count = ListControllers(found, SDL_min(max, MENU_CONTROLLER_MAX));
+
+    for (int i = 0; i < count; i++) {
+        controllers[i].id = found[i].id;
+        controllers[i].port = found[i].port;
+        controllers[i].hasSavedLayout = found[i].hasSavedLayout;
+        SDL_strlcpy(controllers[i].name, found[i].name, sizeof(controllers[i].name));
+        SDL_strlcpy(controllers[i].guid, found[i].guid, sizeof(controllers[i].guid));
+        controllers[i].isRaphnet = found[i].isRaphnet;
+        controllers[i].directState = found[i].directState;
+    }
+
+    return count;
+}
+
+static void BeginMenuControllerSetup(uint32_t id) {
+    (void)BeginPadSetup(id);
+}
+
+static void DescribeMenuControllerSetup(MenuControllerSetup *setup) {
+    PadSetupState state;
+
+    DescribePadSetup(&state);
+    setup->status = state.status;
+    setup->control = state.step;
+    setup->id = state.id;
+    SDL_strlcpy(setup->name, state.name, sizeof(setup->name));
+    SDL_strlcpy(setup->message, state.message, sizeof(setup->message));
+}
+
+static void ForgetMenuControllerLayout(uint32_t id) {
+    (void)ForgetPadLayout(id);
+}
+
+SDL_COMPILE_TIME_ASSERT(menu_sticks, MENU_STICK_MAX == PAD_STICK_PROFILE_MAX);
+SDL_COMPILE_TIME_ASSERT(menu_direct_reading, MENU_DIRECT_READING == CONTROLLER_DIRECT_READING);
+SDL_COMPILE_TIME_ASSERT(menu_direct_unopened, MENU_DIRECT_UNOPENED == CONTROLLER_DIRECT_UNOPENED);
+SDL_COMPILE_TIME_ASSERT(menu_guid, MENU_GUID_SIZE == PAD_GUID_SIZE);
+SDL_COMPILE_TIME_ASSERT(menu_stick_range, MENU_STICK_RANGE_MAX == PAD_STICK_RANGE_MAX);
+
+static StickShape StickShapeOfMenu(const MenuStickShape *menu) {
+    const StickShape shape = {menu->deadZone, menu->fullThrow, menu->range, menu->isOneToOne};
+
+    return shape;
+}
+
+static bool ReadMenuStick(uint32_t id, const MenuStickShape *menu, MenuStickReading *reading) {
+    const StickShape shape = StickShapeOfMenu(menu);
+    StickReading found;
+
+    if (!ReadControllerStick(id, &shape, &found)) {
+        return false;
+    }
+
+    reading->hostX = found.hostX;
+    reading->hostY = found.hostY;
+    reading->stickX = found.stickX;
+    reading->stickY = found.stickY;
+    return true;
+}
+
+// The bindings that the menu shows, with the stick's shape, which a
+// profile keeps too
+static PadBindings BindingsOfMenu(const MenuBindings *menu) {
+    PadBindings bindings;
+
+    SDL_zero(bindings);
+    SDL_memcpy(bindings.sources, menu->sources, sizeof(bindings.sources));
+    bindings.stick.deadZone = menu->deadZone;
+    bindings.stick.fullThrow = menu->fullThrow;
+    bindings.stick.range = menu->range;
+    bindings.slowStickPercent = menu->slowStickPercent;
+    bindings.isMouseAiming = menu->isMouseAiming;
+    bindings.mouseTurn = menu->mouseTurn;
+    bindings.wheelHold = menu->wheelHold;
+    return bindings;
+}
+
+// How far the stick goes for the menu's view to light up its direction
+#define PREVIEW_STICK_PUSH (PAD_STICK_RANGE_MAX / 4)
+
+static void PreviewMenuPad(uint32_t id, const MenuBindings *menu, MenuPadView *view) {
+    PadBindings bindings = BindingsOfMenu(menu);
+    OSContPad pad;
+
+    if (!IsStickShapeValid(&bindings.stick)) {
+        bindings.stick = f_Config.bindings.stick;
+    }
+
+    PreviewController(id, &bindings, &pad);
+    view->pressedControls = 0;
+    for (int control = 0; control < PAD_CONTROL_STICK_UP; control++) {
+        if (pad.button & GetPadControlButton((PadControl)control)) {
+            view->pressedControls |= 1u << control;
+        }
+    }
+
+    view->pressedControls |= (pad.stick_y > PREVIEW_STICK_PUSH) ? 1u << PAD_CONTROL_STICK_UP : 0;
+    view->pressedControls |= (pad.stick_y < -PREVIEW_STICK_PUSH) ? 1u << PAD_CONTROL_STICK_DOWN : 0;
+    view->pressedControls |= (pad.stick_x < -PREVIEW_STICK_PUSH) ? 1u << PAD_CONTROL_STICK_LEFT : 0;
+    view->pressedControls |= (pad.stick_x > PREVIEW_STICK_PUSH) ? 1u << PAD_CONTROL_STICK_RIGHT : 0;
+    view->stickX = pad.stick_x;
+    view->stickY = pad.stick_y;
+}
+
+SDL_COMPILE_TIME_ASSERT(menu_picture_binding, MENU_PICTURE_BINDING == 2);
+SDL_COMPILE_TIME_ASSERT(menu_profile_name, MENU_PROFILE_NAME_SIZE == CONTROLS_PROFILE_NAME_SIZE);
+
+static int ListMenuProfiles(char (*names)[MENU_PROFILE_NAME_SIZE], int max) {
+    return ListControlsProfiles(names, max);
+}
+
+static bool LoadMenuProfile(const char *name, MenuBindings *menu) {
+    PadBindings bindings;
+
+    if (!LoadControlsProfile(name, &bindings)) {
+        return false;
+    }
+
+    DescribeBindings(&bindings, menu);
+    return true;
+}
+
+static bool SaveMenuProfile(const char *name, const MenuBindings *menu) {
+    const PadBindings bindings = BindingsOfMenu(menu);
+
+    return IsStickShapeValid(&bindings.stick) && SaveControlsProfile(name, &bindings);
+}
+
+static const MenuControllerCalls f_MenuControllerCalls = {
+    .list = ListMenuControllers,
+    .beginSetup = BeginMenuControllerSetup,
+    .skipStep = SkipPadSetupStep,
+    .cancelSetup = CancelPadSetup,
+    .describeSetup = DescribeMenuControllerSetup,
+    .forgetLayout = ForgetMenuControllerLayout,
+    .readStick = ReadMenuStick,
+    .previewPad = PreviewMenuPad,
+    .listProfiles = ListMenuProfiles,
+    .loadProfile = LoadMenuProfile,
+    .saveProfile = SaveMenuProfile,
+    .deleteProfile = DeleteControlsProfile,
+};
 
 // What the file dialog gave, from its callback, which may run on another
 // thread: the path, NULL when the player cancelled, set before isDone. It
@@ -567,7 +779,6 @@ static SDL_GPUSampleCount SampleCountOf(AntialiasingChoice choice) {
 }
 
 static void ChooseFrameRate(const Options *options);
-static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu);
 
 // Widens the screen to the aspect: the renderer's margins, and how far the
 // game draws into them
@@ -619,6 +830,7 @@ static bool OpenWindow(const Options *options) {
         renderHeight,
         1 << (int)GpuBackendSampleCount()
     );
+    LogGpuDevice(f_Device);
     InitRdp();
     InitRsp();
     ChooseFrameRate(options);
@@ -639,6 +851,7 @@ static bool OpenWindow(const Options *options) {
             SetDefaultPadBindings(&defaults);
             DescribeBindings(&defaults, &menuDefaults);
             SetSettingsMenuDefaultBindings(&menuDefaults);
+            SetSettingsMenuControllerCalls(&f_MenuControllerCalls);
             SetPresentOverlay(DrawSettingsMenu);
         }
         else {
@@ -810,12 +1023,21 @@ SDL_COMPILE_TIME_ASSERT(
         MENU_SOURCE_AXIS_MINUS == PAD_SOURCE_AXIS_MINUS
 );
 SDL_COMPILE_TIME_ASSERT(menu_axis_max, MENU_AXIS_MAX == PAD_AXIS_MAX);
+SDL_COMPILE_TIME_ASSERT(menu_source_mouse, MENU_SOURCE_MOUSE == PAD_SOURCE_MOUSE);
+SDL_COMPILE_TIME_ASSERT(menu_n64_controls, MENU_N64_CONTROL_COUNT == PAD_N64_CONTROL_COUNT);
+SDL_COMPILE_TIME_ASSERT(menu_slow_stick, MENU_SLOW_STICK_MAX == PAD_SLOW_STICK_MAX);
+SDL_COMPILE_TIME_ASSERT(menu_mouse_turn, MENU_MOUSE_TURN_MAX == PAD_MOUSE_TURN_MAX);
+SDL_COMPILE_TIME_ASSERT(menu_wheel_hold, MENU_WHEEL_HOLD_MAX == PAD_WHEEL_HOLD_MAX);
 
 static void DescribeBindings(const PadBindings *bindings, MenuBindings *menu) {
     SDL_memcpy(menu->sources, bindings->sources, sizeof(menu->sources));
     menu->deadZone = bindings->stick.deadZone;
     menu->fullThrow = bindings->stick.fullThrow;
     menu->range = bindings->stick.range;
+    menu->slowStickPercent = bindings->slowStickPercent;
+    menu->isMouseAiming = bindings->isMouseAiming;
+    menu->mouseTurn = bindings->mouseTurn;
+    menu->wheelHold = bindings->wheelHold;
 }
 
 // The settings that the menu shows, from config, with the window's own
@@ -1007,14 +1229,146 @@ static void DescribeSettings(const Config *config, MenuSettings *settings) {
     settings->hasTapIn = config->hasTapIn;
     settings->canSkipFlight = config->canSkipFlight;
     DescribeBindings(&config->bindings, &settings->bindings);
+    for (int i = 0; i < PAD_STICK_PROFILE_MAX; i++) {
+        const PadStickProfile *stick = &config->sticks[i];
+        MenuStick *menu = &settings->sticks[i];
+
+        SDL_strlcpy(menu->controller, stick->guid, sizeof(menu->controller));
+        SDL_strlcpy(menu->name, stick->name, sizeof(menu->name));
+        menu->shape.deadZone = stick->shape.deadZone;
+        menu->shape.fullThrow = stick->shape.fullThrow;
+        menu->shape.range = stick->shape.range;
+        menu->shape.isOneToOne = stick->shape.isOneToOne;
+        menu->readsDirectly = stick->readsDirectly;
+    }
 }
+
+static void CaptureMouse(bool isCaptured);
 
 static void OpenMenu(void) {
     MenuSettings current;
 
+    CaptureMouse(false);
     DescribeSettings(&f_Config, &current);
     SetSettingsMenuEverythingUnlocked(osPcHasGameStatus(OS_PC_STATUS_EVERYTHING_UNLOCKED));
     OpenSettingsMenu(&current);
+}
+
+// The size of the settings menu's picture, at which its style is as
+// large as on a 1080p display
+#define MENU_PICTURE_WIDTH 1920
+#define MENU_PICTURE_HEIGHT 1080
+// Frames that the menu lays itself out in before its picture
+#define MENU_PICTURE_FRAMES 4
+
+// Draws the settings menu's Controls page offscreen and saves it as a PNG,
+// for a look at it without a window; false if it can't
+static bool SaveMenuPicture(const char *path, int state) {
+    SDL_GPUTextureCreateInfo textureInfo;
+    SDL_GPUTransferBufferCreateInfo bufferInfo;
+    SDL_GPUTexture *texture;
+    SDL_GPUTransferBuffer *buffer = NULL;
+    bool isSaved = false;
+
+    SDL_zero(textureInfo);
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SETTINGS_MENU_OFFSCREEN_FORMAT;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    textureInfo.width = MENU_PICTURE_WIDTH;
+    textureInfo.height = MENU_PICTURE_HEIGHT;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+    texture = SDL_CreateGPUTexture(f_Device, &textureInfo);
+    if (texture == NULL || !InitSettingsMenu(NULL, f_Device)) {
+        SDL_Log("Can't draw the menu offscreen: %s", SDL_GetError());
+        SDL_ReleaseGPUTexture(f_Device, texture);
+        return false;
+    }
+
+    {
+        PadBindings defaults;
+        MenuBindings menuDefaults;
+
+        SetDefaultPadBindings(&defaults);
+        DescribeBindings(&defaults, &menuDefaults);
+        SetSettingsMenuDefaultBindings(&menuDefaults);
+        SetSettingsMenuControllerCalls(&f_MenuControllerCalls);
+    }
+
+    OpenMenu();
+    ShowSettingsMenuControls();
+    SetSettingsMenuPictureState(state);
+    for (int frame = 0; frame < MENU_PICTURE_FRAMES; frame++) {
+        SDL_GPUCommandBuffer *commands = SDL_AcquireGPUCommandBuffer(f_Device);
+        SDL_GPUColorTargetInfo target;
+        SDL_GPURenderPass *pass;
+
+        // A grey ground for the menu to dim
+        SDL_zero(target);
+        target.texture = texture;
+        target.load_op = SDL_GPU_LOADOP_CLEAR;
+        target.store_op = SDL_GPU_STOREOP_STORE;
+        target.clear_color = (SDL_FColor) {0.35f, 0.45f, 0.35f, 1.0f};
+        pass = SDL_BeginGPURenderPass(commands, &target, 1, NULL);
+        SDL_EndGPURenderPass(pass);
+        DrawSettingsMenu(commands, texture, MENU_PICTURE_WIDTH, MENU_PICTURE_HEIGHT);
+        if (frame + 1 == MENU_PICTURE_FRAMES) {
+            SDL_GPUCopyPass *copy;
+            SDL_GPUTextureRegion region;
+            SDL_GPUTextureTransferInfo transfer;
+            SDL_GPUFence *fence;
+
+            SDL_zero(bufferInfo);
+            bufferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
+            bufferInfo.size = MENU_PICTURE_WIDTH * MENU_PICTURE_HEIGHT * 4;
+            buffer = SDL_CreateGPUTransferBuffer(f_Device, &bufferInfo);
+            copy = SDL_BeginGPUCopyPass(commands);
+            SDL_zero(region);
+            region.texture = texture;
+            region.w = MENU_PICTURE_WIDTH;
+            region.h = MENU_PICTURE_HEIGHT;
+            region.d = 1;
+            SDL_zero(transfer);
+            transfer.transfer_buffer = buffer;
+            SDL_DownloadFromGPUTexture(copy, &region, &transfer);
+            SDL_EndGPUCopyPass(copy);
+            fence = SDL_SubmitGPUCommandBufferAndAcquireFence(commands);
+            (void)SDL_WaitForGPUFences(f_Device, true, &fence, 1);
+            SDL_ReleaseGPUFence(f_Device, fence);
+        }
+        else {
+            (void)SDL_SubmitGPUCommandBuffer(commands);
+        }
+    }
+
+    if (buffer != NULL) {
+        void *pixels = SDL_MapGPUTransferBuffer(f_Device, buffer, false);
+        SDL_Surface *image = (pixels != NULL) ? SDL_CreateSurfaceFrom(
+                                                    MENU_PICTURE_WIDTH,
+                                                    MENU_PICTURE_HEIGHT,
+                                                    SDL_PIXELFORMAT_ABGR8888,
+                                                    pixels,
+                                                    MENU_PICTURE_WIDTH * 4
+                                                ) :
+                                                NULL;
+
+        isSaved = image != NULL && SDL_SavePNG(image, path);
+        SDL_DestroySurface(image);
+        if (pixels != NULL) {
+            SDL_UnmapGPUTransferBuffer(f_Device, buffer);
+        }
+
+        SDL_ReleaseGPUTransferBuffer(f_Device, buffer);
+    }
+
+    SDL_Log(
+        isSaved ? "Saved the menu's picture to %s" : "Can't save the menu's picture to %s",
+        path
+    );
+    CloseSettingsMenu();
+    ShutdownSettingsMenu();
+    SDL_ReleaseGPUTexture(f_Device, texture);
+    return isSaved;
 }
 
 // Whether a controller's button, just pressed, makes Back and Start
@@ -1057,6 +1411,11 @@ static bool IsPlayerInput(Uint32 type) {
 }
 
 static void HandleEvent(const SDL_Event *event) {
+    // A controller's setup takes the controllers' input, and Escape, first
+    if (HandlePadSetupEvent(event)) {
+        return;
+    }
+
     if (IsSettingsMenuOpen()) {
         HandleSettingsMenuEvent(event);
         if (IsPlayerInput(event->type)) {
@@ -1094,6 +1453,12 @@ static void HandleEvent(const SDL_Event *event) {
         case SDL_EVENT_WINDOW_FOCUS_GAINED:
             f_IsUnfocused = false;
             break;
+        case SDL_EVENT_JOYSTICK_ADDED:
+            ConnectJoystick(event->jdevice.which);
+            break;
+        case SDL_EVENT_JOYSTICK_REMOVED:
+            DisconnectJoystick(event->jdevice.which);
+            break;
         case SDL_EVENT_GAMEPAD_ADDED:
             ConnectGamepad(event->gdevice.which);
             break;
@@ -1119,9 +1484,44 @@ static void HandleEvent(const SDL_Event *event) {
                 ToggleFullscreen();
             }
             break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case SDL_EVENT_MOUSE_WHEEL:
+        case SDL_EVENT_MOUSE_MOTION:
+            HandleMouseEvent(event);
+            break;
         default:
             break;
     }
+}
+
+// Captures the mouse, hidden, for its aiming while the local player turns
+// a shot's aim, with the window focused and no menu open, and lets it go
+// otherwise
+static bool f_IsMouseCaptured;
+
+static void CaptureMouse(bool isCaptured) {
+    if (isCaptured != f_IsMouseCaptured) {
+        f_IsMouseCaptured = isCaptured;
+        if (f_Window != NULL) {
+            (void)SDL_SetWindowRelativeMouseMode(f_Window, isCaptured);
+        }
+
+        SetMouseAiming(isCaptured);
+    }
+}
+
+static void ChooseMouseAiming(void) {
+    const int localPort = IsNetplayActive() ? GetNetplayPlayerIndex() : 0;
+    const bool isWanted = f_Window != NULL &&
+        IsMouseAimingWanted() &&
+        !f_IsUnfocused &&
+        !IsSettingsMenuOpen() &&
+        !IsMainMenuOpen() &&
+        osPcHasGameStatus(OS_PC_STATUS_AIMING) &&
+        osPcGetGolferPort() == localPort;
+
+    CaptureMouse(isWanted);
 }
 
 // Handles the events that have come, and tells whether one asked to quit
@@ -1256,11 +1656,35 @@ static void ApplyMenuSettings(const MenuSettings *settings) {
         bindings.stick.deadZone = settings->bindings.deadZone;
         bindings.stick.fullThrow = settings->bindings.fullThrow;
         bindings.stick.range = settings->bindings.range;
+        bindings.slowStickPercent =
+            SDL_clamp(settings->bindings.slowStickPercent, PAD_SLOW_STICK_MIN, PAD_SLOW_STICK_MAX);
+        bindings.isMouseAiming = settings->bindings.isMouseAiming;
+        bindings.mouseTurn =
+            SDL_clamp(settings->bindings.mouseTurn, PAD_MOUSE_TURN_MIN, PAD_MOUSE_TURN_MAX);
+        bindings.wheelHold =
+            SDL_clamp(settings->bindings.wheelHold, PAD_WHEEL_HOLD_MIN, PAD_WHEEL_HOLD_MAX);
         if (IsStickShapeValid(&bindings.stick)) {
             f_Config.bindings = bindings;
             SetPadBindings(&f_Config.bindings);
         }
     }
+    // A freed place starts again as the bindings' stick, as config.c's do
+    for (int i = 0; i < PAD_STICK_PROFILE_MAX; i++) {
+        const MenuStick *menu = &settings->sticks[i];
+        PadStickProfile stick;
+
+        SDL_zero(stick);
+        SDL_strlcpy(stick.guid, menu->controller, sizeof(stick.guid));
+        SDL_strlcpy(stick.name, menu->name, sizeof(stick.name));
+        stick.shape =
+            (stick.guid[0] != '\0') ? StickShapeOfMenu(&menu->shape) : f_Config.bindings.stick;
+        stick.readsDirectly = stick.guid[0] != '\0' && menu->readsDirectly;
+        if (IsStickShapeValid(&stick.shape)) {
+            f_Config.sticks[i] = stick;
+        }
+    }
+
+    SetStickProfiles(f_Config.sticks);
     SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
     if (isPresentChanged) {
         SetPresenterMode(PresentModeOf(f_Config.present));
@@ -1391,6 +1815,7 @@ static bool RunMainMenu(Options *options, const uint8_t *rom, size_t romSize) {
     MainMenuOnline online;
 
     (void)SDL_snprintf(version, sizeof(version), "Version %s (%s)", g_PortVersion, g_PortRevision);
+    CaptureMouse(false);
     OpenMainMenu(version);
     DescribeOnlineSettings(&online);
     SetMainMenuOnline(&online, MG64_DEFAULT_RELAY);
@@ -2325,6 +2750,8 @@ static long RunRetraces(long frameLimit, long gameFrameLimit, bool isLockstep) {
             HandleEvent(&event);
         }
 
+        // Before a menu's turn, which lets the mouse go
+        ChooseMouseAiming();
         if (IsNetplayActive()) {
             ServeMenuWhilePlaying();
         }
@@ -2735,9 +3162,22 @@ int main(int argc, char *argv[]) {
         return EXIT_FAILURE;
     }
 
+    LoadPadLayouts(NULL);
     InitControllers();
     FitTouchControls();
     SetPadBindings(&f_Config.bindings);
+    SetStickProfiles(f_Config.sticks);
+    // A Transfer Pak on a raphnet adapter is looked for as the game starts
+    AwaitDirectReading(DIRECT_READING_WAIT_MS);
+    if (options.isHeadless && options.menuScreenshotPath != NULL) {
+        const bool isSaved =
+            SaveMenuPicture(options.menuScreenshotPath, options.menuScreenshotState);
+
+        (void)ShutDown(NULL, NULL, -1);
+        FreeInputScript(script);
+        return isSaved ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
     SetAudioOutputVolume((float)f_Config.volume / (float)CONFIG_VOLUME_MAX);
     PlayInputScript(script);
     RecordFirstPort(f_Recorder);

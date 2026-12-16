@@ -31,6 +31,29 @@ void PcReadControllerPad(int port, OSContPad *pad);
 int PcHasRumble(int port);
 void PcSetRumble(int port, int isOn);
 
+// Sends one of the N64's controller commands, such as a Transfer Pak's
+// read or write, to the controller in a port, as the N64's serial
+// interface does, and sends a message to queue once the answer, up to
+// answerSize bytes, is in answer and its length in answerLength, 0 for
+// none. Gives false at once, sending nothing, for a port whose controller
+// can't be reached so; most can't.
+bool PcStartControllerCommand(
+    int port,
+    const u8 *command,
+    int commandSize,
+    u8 *answer,
+    int answerSize,
+    int *answerLength,
+    OSMesgQueue *queue
+);
+
+// Sends a message to queue after the time, as the N64's timers would
+void PcStartTimer(u32 microseconds, OSMesgQueue *queue);
+
+// Keeps a copy of a Game Boy cartridge's save memory, which the game is
+// about to write to for the first time; false if it can't
+bool PcBackUpGameBoySave(const u8 *save, u32 size);
+
 // Fills image with the save memory kept from before, or leaves it alone
 // when there is none
 void PcLoadSaveMemory(u8 *image, u32 size);

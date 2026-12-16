@@ -24,6 +24,10 @@ typedef struct Options {
     const char *configPath;
     const char *screenshotPath;
     const char *renderedScreenshotPath; // At the renderer's resolution
+    // With --headless: a picture of the settings menu's Controls page,
+    // drawn offscreen, after which the program ends
+    const char *menuScreenshotPath;
+    int menuScreenshotState; // 0 as it opens, 1 testing, 2 waiting for a binding
     int screenshotTween; // The tween that it saves, or -1 for the frame
     const char *inputScriptPath;
     const char *recordingPath;

@@ -50,6 +50,8 @@ static bool IsSourceValid(PadSource source) {
         case PAD_SOURCE_AXIS_PLUS:
         case PAD_SOURCE_AXIS_MINUS:
             return source.code < SDL_GAMEPAD_AXIS_COUNT;
+        case PAD_SOURCE_MOUSE:
+            return source.code < PAD_MOUSE_INPUT_COUNT;
         default:
             return false;
     }
@@ -60,6 +62,16 @@ static void CheckBindings(const PadBindings *bindings) {
     int i;
 
     FUZZ_CHECK(IsStickShapeValid(&bindings->stick));
+    FUZZ_CHECK(
+        bindings->slowStickPercent >= PAD_SLOW_STICK_MIN &&
+        bindings->slowStickPercent <= PAD_SLOW_STICK_MAX
+    );
+    FUZZ_CHECK(
+        bindings->mouseTurn >= PAD_MOUSE_TURN_MIN && bindings->mouseTurn <= PAD_MOUSE_TURN_MAX
+    );
+    FUZZ_CHECK(
+        bindings->wheelHold >= PAD_WHEEL_HOLD_MIN && bindings->wheelHold <= PAD_WHEEL_HOLD_MAX
+    );
     for (control = 0; control < PAD_CONTROL_COUNT; control++) {
         bool isEnded = false;
 
